@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:better_player_plus/better_player_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quax/constants.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/video_metadata.dart';
 import 'package:quax/tweet/video_quality.dart';
 import 'package:quax/tweet/_video_more.dart';
+import 'package:quax/video_feed/video_feed_arguments.dart';
 
 const _kSeekSeconds = 10;
 
@@ -28,6 +30,7 @@ class QuaxControls extends StatefulWidget {
   final String username;
   final List<TweetVideoQuality> qualities;
   final String? downloadUrl;
+  final VideoFeedArguments? videoFeedArguments;
 
   const QuaxControls({
     super.key,
@@ -35,6 +38,7 @@ class QuaxControls extends StatefulWidget {
     required this.username,
     required this.qualities,
     required this.downloadUrl,
+    this.videoFeedArguments,
   });
 
   @override
@@ -173,6 +177,7 @@ class _QuaxControlsState extends State<QuaxControls> {
             downloadUrl: widget.downloadUrl,
             accentColor: accent,
             visible: _visible,
+            videoFeedArguments: widget.videoFeedArguments,
           ),
         ),
       ],
@@ -283,6 +288,7 @@ class _BottomBar extends StatelessWidget {
   final String? downloadUrl;
   final Color accentColor;
   final bool visible;
+  final VideoFeedArguments? videoFeedArguments;
 
   const _BottomBar({
     required this.controller,
@@ -291,6 +297,7 @@ class _BottomBar extends StatelessWidget {
     required this.downloadUrl,
     required this.accentColor,
     required this.visible,
+    this.videoFeedArguments,
   });
 
   @override
@@ -311,7 +318,10 @@ class _BottomBar extends StatelessWidget {
                 qualities: qualities,
                 downloadUrl: downloadUrl,
               ),
-              _FullscreenButton(controller: controller),
+              _FullscreenButton(
+                controller: controller,
+                videoFeedArguments: videoFeedArguments,
+              ),
             ],
           ),
         ),
@@ -749,11 +759,38 @@ class _MuteButton extends StatelessWidget {
 
 class _FullscreenButton extends StatelessWidget {
   final BetterPlayerController controller;
+  final VideoFeedArguments? videoFeedArguments;
 
-  const _FullscreenButton({required this.controller});
+  const _FullscreenButton({required this.controller, this.videoFeedArguments});
 
   @override
   Widget build(BuildContext context) {
+    final feedArguments = videoFeedArguments;
+    if (feedArguments != null) {
+      return IconButton(
+        iconSize: 24.0,
+        color: Colors.white,
+        icon: const Icon(Icons.smart_display_outlined),
+        tooltip: L10n.of(context).videos,
+        onPressed: () async {
+          final wasPlaying = controller.isPlaying() ?? false;
+          if (wasPlaying) controller.pause();
+          await Navigator.pushNamed(
+            context,
+            routeVideos,
+            arguments: feedArguments,
+          );
+          // The pool pauses other players while the reel is audible. Resume the
+          // inline clip only if it was actually playing and still alive.
+          if (wasPlaying &&
+              (controller.isVideoInitialized() ?? false) &&
+              !(controller.isPlaying() ?? false)) {
+            controller.play();
+          }
+        },
+      );
+    }
+
     return _PlayerListenable(
       controller: controller,
       builder: (context, _) {

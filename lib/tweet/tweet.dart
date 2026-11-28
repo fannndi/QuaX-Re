@@ -6,13 +6,13 @@ import 'package:quax/client/client.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/likes/liked_tweet_model.dart';
+import 'package:quax/likes/like_actions.dart';
 import 'package:quax/profile/profile.dart';
 import 'package:quax/tweet/_like_button.dart';
 import 'package:quax/tweet/_tweet_leading.dart';
 import 'package:quax/tweet/_tweet_status_rail.dart';
 import 'package:quax/status.dart';
 import 'package:quax/tweet/expandable_tweet_text.dart';
-import 'package:quax/ui/errors.dart';
 import 'package:quax/tweet/_card.dart';
 import 'package:quax/tweet/_media.dart';
 import 'package:quax/ui/dates.dart';
@@ -217,20 +217,40 @@ class TweetTileState extends State<TweetTile>
     );
   }
 
-  /// Shows a one-time notice, on the very first like, that likes never leave the device.
-  void _maybeShowLikeToast(BuildContext context) {
-    var prefs = PrefService.of(context, listen: false);
-    if (prefs.get<bool>(optionLikedFirstToastShown) ?? false) {
-      return;
+  /// Writes the local like/unlike; the shared helper owns the "no account"
+  /// feedback and the first-like notice.
+  Future<void> _toggleLike(
+    TweetWithCard tweet,
+    LikedTweetModel model,
+    bool isLiked,
+  ) async {
+    if (_likeMutationInFlight) return;
+    setState(() => _likeMutationInFlight = true);
+    try {
+      final saved = await persistLocalLike(
+        context,
+        tweet,
+        model,
+        isLiked: isLiked,
+      );
+      if (!mounted || !saved) return;
+      setState(() {});
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${L10n.of(context).oops_something_went_wrong}\n$error',
+          ),
+          action: SnackBarAction(
+            label: L10n.of(context).retry,
+            onPressed: () => _toggleLike(tweet, model, isLiked),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _likeMutationInFlight = false);
     }
-
-    prefs.set(optionLikedFirstToastShown, true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(L10n.of(context).likes_stay_on_device_notice),
-        duration: const Duration(seconds: 6),
-      ),
-    );
   }
 
   TextButton _createFooterTextButton(
@@ -248,50 +268,6 @@ class TweetTileState extends State<TweetTile>
       ),
       style: footerButtonStyle,
     );
-  }
-
-  Future<void> _toggleLike(
-    TweetWithCard tweet,
-    LikedTweetModel model,
-    bool isLiked,
-  ) async {
-    if (_likeMutationInFlight) return;
-    setState(() => _likeMutationInFlight = true);
-    try {
-      final saved = isLiked
-          ? await model.unlikeTweet(tweet.idStr!)
-          : await model.likeTweet(
-              tweet.idStr!,
-              tweet.user?.idStr,
-              tweet.toJson(),
-            );
-      if (!mounted) return;
-      if (!saved) {
-        showSnackBar(
-          context,
-          icon: '🔑',
-          message: L10n.of(context).no_account_available_message,
-        );
-        return;
-      }
-      setState(() {});
-      if (!isLiked) _maybeShowLikeToast(context);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${L10n.of(context).oops_something_went_wrong}\n$error',
-          ),
-          action: SnackBarAction(
-            label: L10n.of(context).retry,
-            onPressed: () => _toggleLike(tweet, model, isLiked),
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _likeMutationInFlight = false);
-    }
   }
 
   Widget _buildFooterBar(
@@ -479,6 +455,7 @@ class TweetTileState extends State<TweetTile>
         username: tweet.user!.screenName!,
         initialMediaIndex: widget.initialMediaIndex,
         tweetId: tweet.idStr,
+        tweet: tweet,
       );
     }
 

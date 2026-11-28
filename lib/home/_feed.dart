@@ -195,6 +195,11 @@ class _FeedScreenState extends State<FeedScreen>
         // lives in this app bar. The account itself is the leading avatar.
         return [
           IconButton(
+            icon: const Icon(Icons.smart_display_outlined),
+            tooltip: L10n.of(context).videos,
+            onPressed: () => Navigator.pushNamed(context, routeVideos),
+          ),
+          IconButton(
             icon: const Icon(Icons.search),
             tooltip: L10n.of(context).search,
             onPressed: () => Navigator.pushNamed(

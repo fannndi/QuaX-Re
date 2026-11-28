@@ -3,6 +3,7 @@ import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quax/client/client.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/_photo.dart';
@@ -10,6 +11,7 @@ import 'package:quax/tweet/_video.dart';
 import 'package:quax/tweet/media_actions.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:quax/utils/image_decode.dart';
+import 'package:quax/video_feed/video_feed_arguments.dart';
 import 'package:path/path.dart' as path;
 import 'package:pref/pref.dart';
 
@@ -172,6 +174,7 @@ class TweetMediaThing extends StatelessWidget {
   final bool pullToClose;
   final bool inPageView;
   final String? tweetId;
+  final TweetWithCard? tweet;
   final int mediaIndex;
   final double? aspectRatioOverride;
 
@@ -183,6 +186,7 @@ class TweetMediaThing extends StatelessWidget {
     required this.pullToClose,
     required this.inPageView,
     this.tweetId,
+    this.tweet,
     this.mediaIndex = 0,
     this.aspectRatioOverride,
   });
@@ -203,6 +207,7 @@ class TweetMediaThing extends StatelessWidget {
         aspectRatioOverride: inPageView ? null : aspectRatioOverride,
       );
     } else if (item.type == 'video') {
+      final tweet = this.tweet;
       media = TweetVideo(
         key: ValueKey('${tweetId ?? username}:$mediaIndex:${item.type}'),
         metadata: TweetVideoMetadata.fromMedia(item),
@@ -211,6 +216,12 @@ class TweetMediaThing extends StatelessWidget {
         tweetId: tweetId,
         mediaIndex: mediaIndex,
         aspectRatioOverride: inPageView ? null : aspectRatioOverride,
+        videoFeedArguments: tweet == null
+            ? null
+            : VideoFeedArguments(
+                initialTweet: tweet,
+                initialMediaIndex: mediaIndex,
+              ),
       );
     } else if (item.type == 'photo') {
       media = TweetPhoto(

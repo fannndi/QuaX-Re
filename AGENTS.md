@@ -86,6 +86,7 @@ per request.
 | `settings/` | The single-page settings screen |
 | `tweet/` | Tweet cards, threads, media, video playback |
 | `ui/`, `utils/` | Shared widgets, errors, dates, paging, caches, downloads |
+| `video_feed/` | Full-screen vertical video feed: seed post, search/home paging, reel overlay and gestures |
 | `l10n/` | The single English ARB source — the input to `intl_utils` |
 | `generated/` | Auto-generated localization — never edit by hand, and not in git |
 
@@ -206,6 +207,15 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   Home/Likes/Downloads use a two-row app bar (identity row + tab/action row), posts are a divider
   list rather than cards, and gallery/profile/search grids are square 1:1 with 4dp gaps. Feed
   media clamps to 4:5–1.91:1 and stops at 60% of the viewport.
+- The video feed (`lib/video_feed/`, `routeVideos`) opens from the Home app-bar Videos icon, a
+  video's poster play button, or the inline fullscreen control. It seeds the tapped post, then pages
+  `SearchTimeline` with `filter:videos`; if search is 404/rate-limited it falls back to the For You
+  home timeline and keeps the rest of that cursor chain there (the failed search is remembered for
+  the rest of the process). Only the active page mounts a player
+  (adjacent pages are posters), the controller-pool key distinguishes reel/gif/inline-feed modes,
+  media is contained rather than cropped, and long-press 2x uses `Listener` + `Timer` because the
+  controls' gesture arena swallows a `GestureDetector` long press. The route forces Graphite dark;
+  likes stay local.
 - Scroll performance: text is measured once per card (and the spans handed to the text widget are
   memoised, which is what lets that measurement survive a rebuild), number formats are memoized,
   RTL is detected once per tile, pagination prefetches 8 items early, and the

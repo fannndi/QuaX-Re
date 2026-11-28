@@ -16,6 +16,7 @@ import 'package:quax/tweet/video_controller_pool.dart';
 import 'package:quax/tweet/video_metadata.dart';
 import 'package:quax/tweet/video_wakelock.dart';
 import 'package:quax/utils/downloads.dart';
+import 'package:quax/video_feed/video_feed_arguments.dart';
 import 'package:quax/utils/image_decode.dart';
 import 'package:provider/provider.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -44,6 +45,19 @@ class TweetVideo extends StatefulWidget {
   final int mediaIndex;
   final double? aspectRatioOverride;
 
+  /// Full-screen reel mode: hide the inline player controls, but keep the
+  /// wakelock and audio policy of a real video rather than the GIF behaviour.
+  final bool immersive;
+
+  /// When set, the poster play button and the fullscreen control open the
+  /// vertical video feed seeded with this post.
+  final VideoFeedArguments? videoFeedArguments;
+
+  /// Exposes the pooled controller to the reel chrome. The callback is called
+  /// after a frame, so attaching or releasing a player during a build can never
+  /// make the parent call setState mid-build.
+  final ValueChanged<BetterPlayerController?>? onControllerChanged;
+
   const TweetVideo({
     super.key,
     required this.username,
@@ -54,6 +68,9 @@ class TweetVideo extends StatefulWidget {
     this.tweetId,
     this.mediaIndex = 0,
     this.aspectRatioOverride,
+    this.immersive = false,
+    this.videoFeedArguments,
+    this.onControllerChanged,
   });
 
   // GIFs play on their own, silently and on a loop, all over the timeline.
@@ -93,10 +110,20 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
     if (widget.tweetId == null) return null;
     // Quality and loop are baked into the controller at creation. Including
     // them means a changed setting builds a new player instead of reusing the
-    // old one until the pool happens to evict it.
+    // old one until the pool happens to evict it. The controls mode is part of
+    // the key too: a controls-free reel player must never be reused as an
+    // inline player (or the other way around).
     final prefs = PrefService.of(context, listen: false);
+    final mode = widget.immersive
+        ? ':reel'
+        : widget.disableControls
+        ? ':gif'
+        : widget.videoFeedArguments != null
+        ? ':inline-feed'
+        : '';
     return '${widget.tweetId}:${widget.mediaIndex}:'
-        '${prefs.get(optionMediaVideoQuality)}:${prefs.get(optionMediaDefaultLoop)}';
+        '${prefs.get(optionMediaVideoQuality)}:'
+        '${prefs.get(optionMediaDefaultLoop)}$mode';
   }
 
   @override
@@ -241,8 +268,10 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
     final metadata = widget.metadata;
     final username = widget.username;
     final disableControls = widget.disableControls;
+    final hideControls = disableControls || widget.immersive;
     final loop = widget.loop;
-    final autoPlay = widget.alwaysPlay || _userRequestedPlay;
+    final autoPlay =
+        widget.alwaysPlay || widget.immersive || _userRequestedPlay;
     final urls = await metadata.streamUrlsBuilder();
     final streamUrl = _defaultQualityUrl(urls, quality);
     final qualities = urls.qualities;
@@ -259,7 +288,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
         await library.localPathFor(streamUrl) ??
         await VideoCache().localPathFor(downloadUrl ?? streamUrl);
 
-    final controlsConfiguration = disableControls
+    final controlsConfiguration = hideControls
         ? const BetterPlayerControlsConfiguration(showControls: false)
         : BetterPlayerControlsConfiguration(
             playerTheme: BetterPlayerTheme.custom,
@@ -270,6 +299,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
                       username: username,
                       qualities: qualities,
                       downloadUrl: downloadUrl,
+                      videoFeedArguments: widget.videoFeedArguments,
                     ),
           );
 
@@ -382,7 +412,17 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
     _pooled = pooled;
     _attachListeners(pooled);
     _reconcileAttachedController(pooled);
+    _notifyControllerChanged(pooled.controller);
     return pooled;
+  }
+
+  void _notifyControllerChanged(BetterPlayerController? controller) {
+    final callback = widget.onControllerChanged;
+    if (callback == null) return;
+    // The callback can arrive while a child is being built or disposed (a
+    // pooled controller attaches during the first frame). Deferring the call
+    // keeps the reel's setState out of that build.
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback(controller));
   }
 
   void _releasePoolRef(String key, VideoControllerPool pool, int token) {
@@ -407,6 +447,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
     }
     _pooled = null;
     _ownsControllers = false;
+    _notifyControllerChanged(null);
   }
 
   void _reconcileAttachedController(PooledVideo pooled) {
@@ -626,13 +667,26 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
 
     final key = _poolKey;
     final alreadyCached = key != null && (_pool?.contains(key) ?? false);
+    final feedArguments = widget.videoFeedArguments;
+
+    void openVideo() {
+      if (feedArguments == null) {
+        setState(() => _userRequestedPlay = true);
+        return;
+      }
+      // The reel takes over playback. Pause the inline player first so the
+      // route transition cannot overlap two audio streams.
+      _pooled?.pause();
+      Navigator.pushNamed(context, routeVideos, arguments: feedArguments);
+    }
 
     if (!prefAutoPlay &&
         !widget.alwaysPlay &&
+        !widget.immersive &&
         !_userRequestedPlay &&
         !alreadyCached) {
       return GestureDetector(
-        onTap: () => setState(() => _userRequestedPlay = true),
+        onTap: openVideo,
         child: AspectRatio(
           aspectRatio: videoAspectRatio,
           child: Stack(
@@ -652,7 +706,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
                 show: true,
                 isPlaying: false,
                 isFinished: false,
-                onPressed: () => setState(() => _userRequestedPlay = true),
+                onPressed: openVideo,
               ),
             ],
           ),
@@ -662,7 +716,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
 
     // A GIF (alwaysPlay) has no play button, so returning to the viewport must
     // resume it even when the reader has autoplay off.
-    _autoPlay = prefAutoPlay || widget.alwaysPlay;
+    _autoPlay = prefAutoPlay || widget.alwaysPlay || widget.immersive;
     _acquireFuture ??= _acquire(prefLoop);
 
     return FutureBuilder(
@@ -770,6 +824,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
       _pool?.release(key);
       _holdsPoolRef = false;
     }
+    _notifyControllerChanged(null);
     super.dispose();
   }
 }

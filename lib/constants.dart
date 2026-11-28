@@ -104,6 +104,7 @@ const routeProfile = '/profile';
 const routeSearch = '/search';
 const routeSettings = '/settings';
 const routeStatus = '/status';
+const routeVideos = '/videos';
 
 /// One read-only GraphQL contract from the 2026-11-20 community capture.
 /// Query ids and methods live here so the client and live probe cannot drift.

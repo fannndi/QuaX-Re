@@ -12,6 +12,7 @@ import 'package:quax/search/search.dart';
 import 'package:quax/settings/settings.dart';
 import 'package:quax/status.dart';
 import 'package:quax/ui/errors.dart';
+import 'package:quax/video_feed/video_feed_screen.dart';
 import 'package:logging/logging.dart';
 import 'package:pref/pref.dart';
 import 'package:secure_content/secure_content.dart';
@@ -194,6 +195,7 @@ class _FritterAppState extends State<FritterApp> {
         routeSearch: (context) => const ResultsScreen(),
         routeSettings: (context) => const SettingsScreen(),
         routeStatus: (context) => const StatusScreen(),
+        routeVideos: (context) => const VideoFeedScreen(),
       },
       builder: (context, child) {
         // Replace the default red screen of death with a slightly friendlier one

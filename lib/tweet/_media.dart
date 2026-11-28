@@ -4,6 +4,7 @@ import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quax/app/design_tokens.dart';
+import 'package:quax/client/client.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/library/library_model.dart';
@@ -23,6 +24,7 @@ class _TweetMediaItem extends StatefulWidget {
   final Media media;
   final String username;
   final String? tweetId;
+  final TweetWithCard? tweet;
   final double? aspectRatioOverride;
 
   const _TweetMediaItem({
@@ -32,6 +34,7 @@ class _TweetMediaItem extends StatefulWidget {
     required this.media,
     required this.username,
     this.tweetId,
+    this.tweet,
     this.aspectRatioOverride,
   });
 
@@ -99,6 +102,7 @@ class _TweetMediaItemState extends State<_TweetMediaItem> {
         pullToClose: false,
         inPageView: false,
         tweetId: widget.tweetId,
+        tweet: widget.tweet,
         mediaIndex: widget.mediaIndex,
         aspectRatioOverride: widget.aspectRatioOverride,
       );
@@ -274,6 +278,7 @@ class TweetMedia extends StatefulWidget {
   final int initialMediaIndex;
   // Used (with the media index) to cache/reuse video controllers across screens.
   final String? tweetId;
+  final TweetWithCard? tweet;
 
   const TweetMedia({
     super.key,
@@ -282,6 +287,7 @@ class TweetMedia extends StatefulWidget {
     required this.username,
     this.initialMediaIndex = 0,
     this.tweetId,
+    this.tweet,
   });
 
   @override
@@ -417,6 +423,7 @@ class _TweetMediaState extends State<TweetMedia> {
                               total: widget.media.length,
                               username: widget.username,
                               tweetId: widget.tweetId,
+                              tweet: widget.tweet,
                               aspectRatioOverride: clampedRatio,
                             ),
                           );
