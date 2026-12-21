@@ -942,6 +942,27 @@ void main() {
         );
       },
     );
+
+    test(
+      'Should play the saved rendition when another quality is requested',
+      () async {
+        final saved = File('${library.path}/saved.mp4')
+          ..writeAsStringSync('saved');
+        final model = modelWith();
+        const savedUrl =
+            'https://video.twimg.com/vid/avc1/640x360/clip.mp4?tag=12';
+        const otherUrl =
+            'https://video.twimg.com/vid/avc1/1280x720/clip.mp4?tag=12';
+        expect(await model.registerLocalMedia(savedUrl, saved.path), isTrue);
+
+        expect(
+          await modelWith().localPathForAny([otherUrl, savedUrl]),
+          p.normalize(saved.path),
+          reason: 'A quality the reader did not download must not force a '
+              're-stream when another rendition of the same clip is on disk',
+        );
+      },
+    );
   });
 
   group('feed library presence', () {

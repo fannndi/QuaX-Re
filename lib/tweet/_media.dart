@@ -415,6 +415,7 @@ class _TweetMediaState extends State<TweetMedia> {
                               context,
                               item,
                               widget.username,
+                              tweetId: widget.tweetId,
                             ),
                             child: _TweetMediaItem(
                               media: item,

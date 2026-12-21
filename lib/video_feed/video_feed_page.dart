@@ -9,6 +9,7 @@ import 'package:pref/pref.dart';
 import 'package:provider/provider.dart';
 import 'package:quax/app/design_tokens.dart';
 import 'package:quax/constants.dart';
+import 'package:quax/downloads/saved_tweets.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/likes/like_actions.dart';
 import 'package:quax/likes/liked_tweet_model.dart';
@@ -179,6 +180,10 @@ class _VideoFeedPageState extends State<VideoFeedPage> {
         Uri.parse(choice.url),
         choice.fileName,
         prefs: prefs,
+        savedContext: SavedMediaContext(
+          tweetId: widget.item.tweetId,
+          username: widget.item.username,
+        ),
       );
     });
   }

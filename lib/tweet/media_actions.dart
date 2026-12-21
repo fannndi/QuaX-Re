@@ -1,14 +1,23 @@
 import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/downloads/saved_tweets.dart';
 import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/ui/errors.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:path/path.dart' as path;
 import 'package:pref/pref.dart';
 
-void showMediaActionsSheet(BuildContext context, Media item, String? username) {
+void showMediaActionsSheet(
+  BuildContext context,
+  Media item,
+  String? username, {
+  String? tweetId,
+}) {
   final mediaUrl = downloadableMediaUri(item, tweetMedia: true);
+  final savedContext = tweetId == null
+      ? null
+      : SavedMediaContext(tweetId: tweetId, username: username);
   if (mediaUrl == null) {
     // HLS-only clips have no progressive MP4; the old force-unwrap crashed the
     // long-press handler and the share sheet never opened.
@@ -34,13 +43,14 @@ void showMediaActionsSheet(BuildContext context, Media item, String? username) {
             onTap: () {
               Navigator.pop(sheetContext);
               if (isVideoLike) {
-                _downloadVideo(context, item, fileName, mediaUrl);
+                _downloadVideo(context, item, fileName, mediaUrl, savedContext);
               } else {
                 downloadUriToPickedFile(
                   context,
                   mediaUrl,
                   fileName,
                   prefs: PrefService.of(context, listen: false),
+                  savedContext: savedContext,
                 );
               }
             },
@@ -67,6 +77,7 @@ Future<void> _downloadVideo(
   Media item,
   String fileName,
   Uri fallback,
+  SavedMediaContext? savedContext,
 ) async {
   final choice = await showVideoDownloadSheet(
     context,
@@ -80,6 +91,7 @@ Future<void> _downloadVideo(
     Uri.parse(choice.url),
     choice.fileName,
     prefs: PrefService.of(context, listen: false),
+    savedContext: savedContext,
   );
 }
 

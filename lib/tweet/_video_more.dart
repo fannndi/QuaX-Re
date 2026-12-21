@@ -2,6 +2,7 @@ import 'package:better_player_plus/better_player_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:pref/pref.dart';
+import 'package:quax/downloads/saved_tweets.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/tweet/video_quality.dart';
@@ -12,6 +13,7 @@ class VideoMoreButton extends StatefulWidget {
   final String username;
   final List<TweetVideoQuality> qualities;
   final String? downloadUrl;
+  final String? tweetId;
 
   const VideoMoreButton({
     super.key,
@@ -19,6 +21,7 @@ class VideoMoreButton extends StatefulWidget {
     required this.username,
     required this.qualities,
     required this.downloadUrl,
+    this.tweetId,
   });
 
   @override
@@ -100,6 +103,7 @@ class _VideoMoreButtonState extends State<VideoMoreButton> {
                   widget.username,
                   widget.downloadUrl,
                   widget.qualities,
+                  tweetId: widget.tweetId,
                 );
               },
             ),
@@ -150,8 +154,9 @@ Future<void> downloadTweetVideo(
   BuildContext context,
   String username,
   String? downloadUrl,
-  List<TweetVideoQuality> qualities,
-) async {
+  List<TweetVideoQuality> qualities, {
+  String? tweetId,
+}) async {
   if (downloadUrl == null) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(L10n.current.download_media_no_url),
@@ -174,6 +179,9 @@ Future<void> downloadTweetVideo(
     Uri.parse(choice.url),
     choice.fileName,
     prefs: PrefService.of(context, listen: false),
+    savedContext: tweetId == null
+        ? null
+        : SavedMediaContext(tweetId: tweetId, username: username),
   );
 }
 

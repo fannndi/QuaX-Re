@@ -282,10 +282,11 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
     // offline (the tweet itself carries its thumbnail).
     final library = LibraryModel(prefs);
     final localPath =
-        (downloadUrl == null
-            ? null
-            : await library.localPathFor(downloadUrl)) ??
-        await library.localPathFor(streamUrl) ??
+        await library.localPathForAny([
+          ...metadata.sourceUrls,
+          ?downloadUrl,
+          streamUrl,
+        ]) ??
         await VideoCache().localPathFor(downloadUrl ?? streamUrl);
 
     final controlsConfiguration = hideControls
@@ -300,6 +301,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
                       qualities: qualities,
                       downloadUrl: downloadUrl,
                       videoFeedArguments: widget.videoFeedArguments,
+                      tweetId: widget.tweetId,
                     ),
           );
 

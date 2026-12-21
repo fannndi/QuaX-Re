@@ -9,6 +9,7 @@ import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/_photo.dart';
 import 'package:quax/tweet/_video.dart';
 import 'package:quax/tweet/media_actions.dart';
+import 'package:quax/downloads/saved_tweets.dart';
 import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:quax/utils/image_decode.dart';
@@ -177,8 +178,20 @@ class _TweetMediaViewState extends State<TweetMediaView> {
   ) async {
     final isVideoLike =
         _media.type == 'video' || _media.type == 'animated_gif';
+    final savedContext = widget.tweetId == null
+        ? null
+        : SavedMediaContext(
+            tweetId: widget.tweetId!,
+            username: widget.username,
+          );
     if (!isVideoLike) {
-      await downloadUriToPickedFile(context, uri, fileName, prefs: prefs);
+      await downloadUriToPickedFile(
+        context,
+        uri,
+        fileName,
+        prefs: prefs,
+        savedContext: savedContext,
+      );
       return;
     }
     final choice = await showVideoDownloadSheet(
@@ -193,6 +206,7 @@ class _TweetMediaViewState extends State<TweetMediaView> {
       Uri.parse(choice.url),
       choice.fileName,
       prefs: prefs,
+      savedContext: savedContext,
     );
   }
 }

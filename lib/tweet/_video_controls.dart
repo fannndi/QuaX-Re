@@ -31,6 +31,7 @@ class QuaxControls extends StatefulWidget {
   final List<TweetVideoQuality> qualities;
   final String? downloadUrl;
   final VideoFeedArguments? videoFeedArguments;
+  final String? tweetId;
 
   const QuaxControls({
     super.key,
@@ -39,6 +40,7 @@ class QuaxControls extends StatefulWidget {
     required this.qualities,
     required this.downloadUrl,
     this.videoFeedArguments,
+    this.tweetId,
   });
 
   @override
@@ -178,6 +180,7 @@ class _QuaxControlsState extends State<QuaxControls> {
             accentColor: accent,
             visible: _visible,
             videoFeedArguments: widget.videoFeedArguments,
+            tweetId: widget.tweetId,
           ),
         ),
       ],
@@ -289,6 +292,7 @@ class _BottomBar extends StatelessWidget {
   final Color accentColor;
   final bool visible;
   final VideoFeedArguments? videoFeedArguments;
+  final String? tweetId;
 
   const _BottomBar({
     required this.controller,
@@ -298,6 +302,7 @@ class _BottomBar extends StatelessWidget {
     required this.accentColor,
     required this.visible,
     this.videoFeedArguments,
+    this.tweetId,
   });
 
   @override
@@ -317,6 +322,7 @@ class _BottomBar extends StatelessWidget {
                 username: username,
                 qualities: qualities,
                 downloadUrl: downloadUrl,
+                tweetId: tweetId,
               ),
               _FullscreenButton(
                 controller: controller,

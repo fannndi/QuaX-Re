@@ -8,6 +8,7 @@ import 'package:quax/app/design_tokens.dart';
 import 'package:quax/client/active_account_button.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/downloads/downloads_model.dart';
+import 'package:quax/downloads/downloads_tweets_tab.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/library/library_model.dart';
 import 'package:quax/library/library_screen.dart';
@@ -38,7 +39,7 @@ class _DownloadsTabState extends State<DownloadsTab>
         SingleTickerProviderStateMixin,
         AutomaticKeepAliveClientMixin<DownloadsTab> {
   late final TabController _tabController = TabController(
-    length: 2,
+    length: 3,
     vsync: this,
   );
   late final DownloadsModel _queue = DownloadsModel();
@@ -237,6 +238,7 @@ class _DownloadsTabState extends State<DownloadsTab>
                   tabs: [
                     Tab(text: L10n.of(context).queue),
                     Tab(text: L10n.of(context).gallery),
+                    Tab(text: L10n.of(context).tweets),
                   ],
                 ),
               ),
@@ -256,6 +258,7 @@ class _DownloadsTabState extends State<DownloadsTab>
             ),
           ),
           _GalleryTab(prefs: widget.prefs),
+          DownloadsTweetsTab(prefs: widget.prefs),
         ],
       ),
     );

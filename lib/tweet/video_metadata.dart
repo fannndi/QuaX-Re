@@ -15,7 +15,18 @@ class TweetVideoMetadata {
   final Future<TweetVideoUrls> Function() streamUrlsBuilder;
   final int? durationMillis;
 
-  TweetVideoMetadata(this.aspectRatio, this.imageUrl, this.streamUrlsBuilder, {this.durationMillis});
+  /// Every rendition URL X listed for this clip. A download may have saved any
+  /// one of them, so the offline lookup checks them all instead of only the
+  /// quality the player picked this time.
+  final List<String> sourceUrls;
+
+  TweetVideoMetadata(
+    this.aspectRatio,
+    this.imageUrl,
+    this.streamUrlsBuilder, {
+    this.durationMillis,
+    this.sourceUrls = const [],
+  });
 
   static Future<TweetVideoUrls> Function() streamUrlsBuilderFromVariants(
     List<Variant> variants, {
@@ -100,6 +111,10 @@ class TweetVideoMetadata {
         durationMillis: media.videoInfo?.durationMillis,
       ),
       durationMillis: media.videoInfo?.durationMillis,
+      sourceUrls: [
+        for (final variant in variants)
+          if (variant.url != null) variant.url!,
+      ],
     );
   }
 }

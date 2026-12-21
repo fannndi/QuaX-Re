@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quax/app/design_tokens.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/_video_controls.dart' show videoValueOf;
+import 'package:quax/tweet/video_metadata.dart' show formatVideoDuration;
 
 /// The circular action shown in the video feed's right rail.
 class ReelActionButton extends StatelessWidget {
@@ -64,9 +65,10 @@ class ReelActionButton extends StatelessWidget {
   }
 }
 
-/// A thin scrub bar over the black canvas. The controller's progress events
-/// arrive a few times a second, which is enough for a 2dp bar and keeps the
-/// page from rebuilding on every player tick.
+/// A scrub bar over the black canvas: a buffered track, the played portion and
+/// YouTube-style elapsed/remaining labels. The controller's progress events
+/// arrive a few times a second, which is enough and keeps the page from
+/// rebuilding on every player tick.
 class ReelProgressBar extends StatefulWidget {
   final BetterPlayerController? controller;
 
@@ -131,9 +133,20 @@ class _ReelProgressBarState extends State<ReelProgressBar> {
     final value = videoValueOf(controller);
     final duration = value.duration ?? Duration.zero;
     final total = duration.inMilliseconds;
+    final position = value.position > duration ? duration : value.position;
     final played = total <= 0
         ? 0.0
-        : (value.position.inMilliseconds / total).clamp(0.0, 1.0);
+        : (position.inMilliseconds / total).clamp(0.0, 1.0);
+    final bufferedEnd =
+        value.buffered.isEmpty ? Duration.zero : value.buffered.last.end;
+    final buffered = total <= 0
+        ? 0.0
+        : (bufferedEnd.inMilliseconds / total).clamp(0.0, 1.0);
+    final labels = reelTimeLabels(position, duration);
+    final labelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: Colors.white70,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -143,31 +156,78 @@ class _ReelProgressBarState extends State<ReelProgressBar> {
           controller.seekTo(duration * fraction);
         }
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (details) => seek(details.localPosition.dx),
-          onHorizontalDragUpdate: (details) => seek(details.localPosition.dx),
-          child: SizedBox(
-            height: AppSpace.lg,
-            child: Center(
-              child: ClipRRect(
-                borderRadius: AppRadius.xsAll,
-                child: SizedBox(
-                  height: AppSpace.xxs,
-                  child: LinearProgressIndicator(
-                    value: played,
-                    minHeight: AppSpace.xxs,
-                    backgroundColor: Colors.white24,
-                    color: Colors.white,
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (labels != null) ...[
+              Row(
+                children: [
+                  Text(labels.elapsed, style: labelStyle),
+                  const Spacer(),
+                  Text(labels.remaining, style: labelStyle),
+                ],
+              ),
+              const SizedBox(height: AppSpace.xxs),
+            ],
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (details) => seek(details.localPosition.dx),
+              onHorizontalDragUpdate: (details) =>
+                  seek(details.localPosition.dx),
+              child: SizedBox(
+                height: AppSpace.xl,
+                child: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppSpace.xxs),
+                    child: SizedBox(
+                      height: AppSpace.xs,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          const ColoredBox(color: Colors.white24),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: buffered,
+                            child: const ColoredBox(color: Colors.white38),
+                          ),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: played,
+                            child: const ColoredBox(color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         );
       },
     );
   }
+}
+
+/// Elapsed and remaining labels for the reel scrubber, YouTube style.
+/// Returns null while the duration is unknown so the row stays hidden.
+({String elapsed, String remaining})? reelTimeLabels(
+  Duration position,
+  Duration duration,
+) {
+  if (duration <= Duration.zero) return null;
+  final clamped = position > duration
+      ? duration
+      : (position < Duration.zero ? Duration.zero : position);
+  String label(Duration value) {
+    final text = formatVideoDuration(value.inMilliseconds);
+    return text.isEmpty ? '0:00' : text;
+  }
+
+  return (
+    elapsed: label(clamped),
+    remaining: '-${label(duration - clamped)}',
+  );
 }
 
 /// Tap to pause/play and hold to play at 2x.

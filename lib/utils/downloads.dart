@@ -8,6 +8,7 @@ import 'package:quax/downloads/download_paths.dart';
 import 'package:quax/downloads/downloads_model.dart';
 import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/downloads/saved_media.dart';
+import 'package:quax/downloads/saved_tweets.dart';
 import 'package:quax/downloads/video_cache.dart';
 import 'package:quax/downloads/atomic_copy.dart';
 import 'package:quax/generated/l10n.dart';
@@ -300,10 +301,28 @@ Future<void> downloadUriToPickedFile(
   String fileName, {
   required BasePrefService prefs,
   bool force = false,
+  SavedMediaContext? savedContext,
 }) async {
   final name = _sanitized(fileName);
   final url = uri.toString();
   final queue = DownloadsModel();
+  final library = LibraryModel(prefs);
+
+  // Record the post behind this URL before the dedupe returns: the file may
+  // already be queued or saved, and the Downloads tab should still group it.
+  final savedRoot = library.libraryPath;
+  if (savedContext != null && savedRoot.isNotEmpty) {
+    unawaited(
+      SavedTweetIndex(savedRoot).register(
+        url,
+        SavedTweetRef(
+          tweetId: savedContext.tweetId,
+          username: savedContext.username,
+          savedAt: DateTime.now(),
+        ),
+      ),
+    );
+  }
 
   if (!force) {
     final duplicate = queue.duplicateOf(fileName: name, url: url);
@@ -334,7 +353,7 @@ Future<void> downloadUriToPickedFile(
 
     // The queue keeps a bounded history; the library ledger remembers every
     // finished URL for as long as its file exists.
-    final libraryCopy = await LibraryModel(prefs).localPathFor(url);
+    final libraryCopy = await library.localPathFor(url);
     if (libraryCopy != null) {
       if (context.mounted) {
         await _showAlreadySaved(

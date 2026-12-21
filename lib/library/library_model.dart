@@ -689,6 +689,26 @@ class LibraryModel extends Store<List<LibraryEntry>> {
     return existing.single;
   }
 
+  /// The first library file matching any of [urls]. A clip has one URL per
+  /// rendition, and the download may have saved a different rendition than the
+  /// player picked now, so callers pass them all.
+  Future<String?> localPathForAny(Iterable<String> urls) async {
+    final seen = <String>{};
+    for (final url in urls) {
+      if (url.isEmpty || !seen.add(url)) continue;
+      final path = await localPathFor(url);
+      if (path != null) return path;
+    }
+    return null;
+  }
+
+  /// A copy of the URL→file ledger for callers that need the whole set, such
+  /// as the Downloads tab grouping saved media by tweet.
+  Future<Map<String, String>> localMediaMapping() async {
+    if (libraryPath.isEmpty) return {};
+    return Map.of(await _loadMediaMapping(libraryPath));
+  }
+
   static final Map<String, Map<String, String>> _mediaMappings = {};
   static final Map<String, Future<void>> _mediaMappingLoads = {};
   static final Map<String, Future<void>> _mediaMappingWrites = {};
