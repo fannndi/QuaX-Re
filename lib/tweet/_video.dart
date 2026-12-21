@@ -404,7 +404,13 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
       if (key == null || pool == null) {
         await pooled.dispose();
       } else {
+        // This widget never attaches the controller, so no visibility or
+        // dispose path would stop a freshly built player. Pause it and drop
+        // the entry when nobody else holds it instead of leaving it running
+        // off-screen in the cache.
+        pooled.pause();
         _releasePoolRef(key, pool, generation);
+        pool.invalidate(key);
       }
       return pooled;
     }

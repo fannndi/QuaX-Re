@@ -27,22 +27,14 @@ class TimelineCache {
   static String _fileName(String key) =>
       key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
 
-  /// The cached body, or null when it is missing or unreadable. [maxAge] bounds
-  /// what counts as fresh; null shows the stored page regardless of age (the
-  /// offline shelf), while the instant-paint preview keeps a short window.
-  static Future<String?> read(String key, {Duration? maxAge}) async {
+  /// The cached body, or null when it is missing or unreadable.
+  static Future<String?> read(String key) async {
     try {
       final file = File(p.join((await directory()).path, _fileName(key)));
       if (!await file.exists()) return null;
 
       final decoded =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      if (maxAge != null) {
-        final savedAt = DateTime.fromMillisecondsSinceEpoch(
-          decoded['at'] as int? ?? 0,
-        );
-        if (DateTime.now().difference(savedAt) > maxAge) return null;
-      }
       return decoded['body'] as String?;
     } catch (_) {
       return null;
@@ -53,10 +45,7 @@ class TimelineCache {
     try {
       final dir = await directory();
       final file = File(p.join(dir.path, _fileName(key)));
-      await writeAtomically(
-        file,
-        jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'body': body}),
-      );
+      await writeAtomically(file, jsonEncode({'body': body}));
       // Pruning stats up to 200 files; doing that on every thread open is
       // wasted work while the reader is waiting for the screen.
       final lastPrune = _lastPruneAt;

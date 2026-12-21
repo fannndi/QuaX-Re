@@ -27,6 +27,7 @@ class VideoContextState extends ChangeNotifier {
     final muted = _muted.value;
     if (muted && volume > 0 || !muted && volume == 0) {
       _muted.value = !muted;
+      notifyListeners();
     }
   }
 

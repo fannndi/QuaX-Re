@@ -13,6 +13,7 @@ import 'package:quax/client/client_regular_account.dart';
 import 'package:quax/client/client_unauthenticated.dart';
 import 'package:quax/client/headers.dart';
 import 'package:quax/client/rate_limit_tracker.dart';
+import 'package:quax/client/session_crypto.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/database/entities.dart';
 import 'package:quax/generated/l10n.dart';
@@ -158,10 +159,11 @@ class _QuackerTwitterClient extends TwitterClient {
   /// tried; with none, an unauthenticated (guest) request is sent. Errors surface
   /// only from actual responses: [RateLimitedException] when every account was
   /// rate-limited on the endpoint, [NoWorkingAccountException] when they all
-  /// returned 404/401, and [NoAccountAvailableException] only when there is no
-  /// account and the guest request also failed. Network-level failures (socket,
-  /// timeout, TLS) are absorbed once per fetch with a short pause, since they
-  /// never reached X and are no account's fault; a second one is surfaced as-is.
+  /// returned 401/404 (or their sessions could not be decoded), and
+  /// [NoAccountAvailableException] only when there is no account and the guest
+  /// request also failed. Network-level failures (socket, timeout, TLS) are
+  /// absorbed once per fetch with a short pause, since they never reached X and
+  /// are no account's fault; a second one is surfaced as-is.
   ///
   /// [accountScoped] turns off rotation: Likes and Bookmarks are answered per
   /// session identity, so falling back to another login would show one account's
@@ -180,7 +182,8 @@ class _QuackerTwitterClient extends TwitterClient {
         : null;
     final endpoint = uri.path;
     final now = DateTime.now();
-    final accounts = await (debugAccountsReader?.call() ?? getAccounts());
+    final accounts = await (debugAccountsReader?.call() ??
+        getAccounts(decryptHeaders: false));
     final selector = AccountSelector(
       accounts,
       now,
@@ -224,10 +227,10 @@ class _QuackerTwitterClient extends TwitterClient {
       if (account == null) break;
       tried.add(account.id);
 
-      final authHeader = _decodeAuthHeader(account);
+      final authHeader = await _decodeAuthHeader(account);
       if (authHeader == null) {
-        // A corrupt row is not a network failure. Exclude it without spending
-        // the retry budget or delaying the next healthy login.
+        // A corrupt or undecryptable row is not a network failure. Exclude it
+        // without spending the retry budget or delaying the next healthy login.
         continue;
       }
 
@@ -302,10 +305,9 @@ class _QuackerTwitterClient extends TwitterClient {
       }
       if (code == 404) {
         TwitterHeaders.invalidateIfStale();
-        // A GraphQL 404 usually means a rotated query id, not broken auth.
-        if (!uri.path.contains('/i/api/graphql/')) {
-          _bestEffortHealthWrite(() => recordNotFound(account.id));
-        }
+        // A 404 is a queryId/route or resource verdict, never an auth verdict:
+        // a rotated id and a deleted broadcast both answer 404 with a healthy
+        // login, so it must not count against the account's health.
         continue;
       }
       return response; // other errors surfaced immediately
@@ -351,9 +353,16 @@ class _QuackerTwitterClient extends TwitterClient {
     throw NoWorkingAccountException();
   }
 
-  static Map<String, String>? _decodeAuthHeader(Account account) {
+  static Future<Map<String, String>?> _decodeAuthHeader(
+    Account account,
+  ) async {
     try {
-      final decoded = json.decode(account.authHeader as String);
+      final stored = account.authHeader;
+      if (stored is! String) return null;
+      // Accounts are read without decrypting so a request only pays one
+      // Keystore round-trip, for the account it is actually about to use.
+      final plaintext = await const SessionCrypto().decryptStored(stored);
+      final decoded = json.decode(plaintext);
       if (decoded is! Map) return null;
       final header = <String, String>{};
       for (final entry in decoded.entries) {
@@ -462,7 +471,8 @@ class Twitter {
   };
 
   /// The Likes endpoint sends this pair; the other timelines only send
-  /// withPayments.
+  /// withPayments. Bookmarks (`getBookmarks`) sends no fieldToggles and no
+  /// capture or fixture shows otherwise — add them only with a fresh one.
   static const Map<String, Object> _likesFieldToggles = {
     "withPayments": false,
     "withArticlePlainText": false,
@@ -927,26 +937,20 @@ class Twitter {
     // UserTweetsAndReplies / UserMedia query ids answer 404.
     late final String operation;
     late final Map<String, dynamic> variables;
+    final gridVariables = <String, dynamic>{
+      "userId": id,
+      "count": count,
+      "includePromotedContent": false,
+      "withClientEventToken": false,
+      "withBirdwatchNotes": false,
+      "withVoice": true,
+    };
     if (type == 'media') {
       operation = 'UserVideoTimeline';
-      variables = {
-        "userId": id,
-        "count": count,
-        "includePromotedContent": false,
-        "withClientEventToken": false,
-        "withBirdwatchNotes": false,
-        "withVoice": true,
-      };
+      variables = {...gridVariables};
     } else if (type == 'photos') {
       operation = 'UserMedia';
-      variables = {
-        "userId": id,
-        "count": count,
-        "includePromotedContent": false,
-        "withClientEventToken": false,
-        "withBirdwatchNotes": false,
-        "withVoice": true,
-      };
+      variables = {...gridVariables};
     } else if (includeReplies) {
       operation = 'UserRepliesTimeline';
       variables = {
@@ -995,10 +999,15 @@ class Twitter {
   }
 
   static Future<Map<String, dynamic>> getBroadcastDetails(String key) async {
-    var response = await _twitterApi.client.get(
+    final response = await _twitterApi.client.get(
       Uri.https('twitter.com', '/i/api/1.1/live_video_stream/status/$key'),
     );
 
-    return json.decode(response.body);
+    final decoded = json.decode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      // A non-object 200 is a shape change, not a usable payload.
+      throw HttpException(response);
+    }
+    return decoded;
   }
 }

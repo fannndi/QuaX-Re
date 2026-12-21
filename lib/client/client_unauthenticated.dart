@@ -66,10 +66,14 @@ Future<String> _refreshToken(Logger log) async {
   }).timeout(_guestTimeout);
 
   if (response.statusCode == 200) {
-    var result = jsonDecode(response.body);
-    if (result.containsKey('guest_token')) {
-      _guestToken = result['guest_token'];
-
+    Object? result;
+    try {
+      result = jsonDecode(response.body);
+    } on FormatException {
+      result = null;
+    }
+    if (result is Map && result['guest_token'] is String) {
+      _guestToken = result['guest_token'] as String;
       return _guestToken!;
     }
   }

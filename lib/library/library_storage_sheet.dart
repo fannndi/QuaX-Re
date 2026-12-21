@@ -222,7 +222,7 @@ class _LibraryStorageSheetState extends State<_LibraryStorageSheet> {
     if (!ok) {
       showSnackBar(
         context,
-        icon: '??',
+        icon: '⚠️',
         message: error.value == 'storage_permission_needed'
             ? l10n.library_storage_permission_needed
             : l10n.library_existing_failed,

@@ -4,8 +4,8 @@ import 'package:quax/constants.dart';
 import 'package:quax/library/library_model.dart';
 
 /// The old app stored Material colour names or the dynamic "accent" key. The
-/// monochrome build only understands Graphite and Stone, so an old key would
-/// leave the Palette row blank. Normalise it once at startup.
+/// monochrome build only understands Graphite, so an old key would leave the
+/// Palette row blank. Normalise it once at startup.
 Future<void> migrateThemePalettePrefs(BasePrefService prefs) async {
   final stored = prefs.get<String>(optionThemeColor);
   if (themeColors.containsKey(stored)) return;

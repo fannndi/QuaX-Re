@@ -9,6 +9,7 @@ import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/_photo.dart';
 import 'package:quax/tweet/_video.dart';
 import 'package:quax/tweet/media_actions.dart';
+import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:quax/utils/image_decode.dart';
 import 'package:quax/video_feed/video_feed_arguments.dart';
@@ -115,11 +116,11 @@ class _TweetMediaViewState extends State<TweetMediaView> {
                   return IconButton(onPressed: callback, icon: child);
                 },
                 onPressed: () async {
-                  await downloadUriToPickedFile(
+                  await _downloadCurrent(
                     context,
                     downloadUri,
                     downloadFileName,
-                    prefs: prefs,
+                    prefs,
                   );
                 },
               ),
@@ -163,6 +164,35 @@ class _TweetMediaViewState extends State<TweetMediaView> {
           }),
         ),
       ),
+    );
+  }
+
+  /// The viewer's download action: videos get the name/quality sheet, photos
+  /// keep the direct save.
+  Future<void> _downloadCurrent(
+    BuildContext context,
+    Uri uri,
+    String fileName,
+    BasePrefService prefs,
+  ) async {
+    final isVideoLike =
+        _media.type == 'video' || _media.type == 'animated_gif';
+    if (!isVideoLike) {
+      await downloadUriToPickedFile(context, uri, fileName, prefs: prefs);
+      return;
+    }
+    final choice = await showVideoDownloadSheet(
+      context,
+      defaultFileName: fileName,
+      qualities: downloadOptionsForMedia(_media),
+      fallbackUrl: uri.toString(),
+    );
+    if (choice == null || !context.mounted) return;
+    await downloadUriToPickedFile(
+      context,
+      Uri.parse(choice.url),
+      choice.fileName,
+      prefs: prefs,
     );
   }
 }

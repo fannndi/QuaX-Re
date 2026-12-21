@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pref/pref.dart';
 import 'package:quax/downloads/connectivity_watcher.dart';
 import 'package:quax/downloads/downloads_model.dart';
+import 'package:quax/downloads/network_monitor.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,7 @@ void main() {
 
   tearDown(() async {
     watcher.resetForTests();
+    NetworkMonitor().resetForTests();
     await queue.flush();
     queue.resetForTests();
     DownloadsModel.debugDirectoryOverride = null;
@@ -86,6 +88,42 @@ void main() {
       reason: 'Re-downloading the same name must not inherit the replaced attempt counter',
     );
   });
+
+  test(
+    'Should give the queue a fresh budget when the network changes',
+    () async {
+      final prefs = PrefServiceCache();
+      queue.register('clip.mp4', 'https://x/clip.mp4', true);
+      queue.startRunning('clip.mp4');
+      queue.fail('clip.mp4', error: 'timeout');
+      final resumed = <String>[];
+      ConnectivityWatcher.debugResume = (item, prefs) =>
+          resumed.add(item.fileName);
+      watcher.ensure(prefs);
+
+      for (var i = 0; i < 4; i++) {
+        await watcher.debugProbeNow();
+      }
+      expect(
+        resumed,
+        hasLength(3),
+        reason:
+            'The per-run budget stops a broken server from being hammered on one network',
+      );
+
+      NetworkMonitor().handleLost(online: false);
+      NetworkMonitor().handleAvailable();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(
+        resumed,
+        hasLength(4),
+        reason:
+            'Switching Wi-Fi to cellular is a new chance: the exhausted counters '
+            'must not keep the queue dead until the user retries by hand',
+      );
+    },
+  );
 
   test(
     'Should auto-resume a retryable failure after the app returns foreground',

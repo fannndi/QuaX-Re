@@ -148,7 +148,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (!ok) {
       showSnackBar(
         context,
-        icon: '??',
+        icon: '🔒',
         message: error.value == 'storage_permission_needed'
             ? L10n.of(context).library_storage_permission_needed
             : L10n.of(context).library_existing_failed,
@@ -277,7 +277,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     return ScopedBuilder<LibraryModel, List<LibraryEntry>>.transition(
       store: _model,
       onError: (_, e) => ScaffoldErrorWidget(
-        prefix: L10n.current.unable_to_load_the_tweets,
+        prefix: L10n.current.library_load_failed,
         error: e,
         stackTrace: null,
         onRetry: _configureOrLoad,

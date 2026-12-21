@@ -164,10 +164,11 @@ class _FritterAppState extends State<FritterApp> {
               systemNavigationBarDividerColor: Colors.transparent,
               systemNavigationBarContrastEnforced: false,
             );
-    SystemChrome.setSystemUIOverlayStyle(systemOverlayStyle);
     final seedColor =
         themeColors[_themeColor] ?? themeColors[defaultThemeColor]!;
-    return MaterialApp(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: systemOverlayStyle,
+      child: MaterialApp(
       localizationsDelegates: const [
         L10n.delegate,
         ...GlobalMaterialLocalizations.delegates,
@@ -222,6 +223,7 @@ class _FritterAppState extends State<FritterApp> {
           ),
         );
       },
+    ),
     );
   }
 }

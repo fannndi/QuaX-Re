@@ -65,9 +65,33 @@ void main() {
       final version = await db.getVersion();
       await db.close();
 
-      expect(version, 33,
+      expect(version, 34,
           reason: 'The version has to match the last migration step, otherwise the next app launch '
               'replays steps on top of a schema that already has them and the ALTERs fail');
+    });
+
+    test('Should normalise legacy liked_at timestamps so text ordering matches time', () async {
+      final db = await databaseFactory.openDatabase(inMemoryDatabasePath);
+      addTearDown(db.close);
+      await db.execute(
+        'CREATE TABLE $tableAccountLike ('
+        '$columnAccountLocalId VARCHAR NOT NULL, '
+        '$columnTweetId VARCHAR NOT NULL, '
+        '$columnLikedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP, '
+        'PRIMARY KEY ($columnAccountLocalId, $columnTweetId))',
+      );
+      await db.insert(tableAccountLike, {
+        columnAccountLocalId: 'a',
+        columnTweetId: '1',
+        columnLikedAt: '2026-12-19 10:00:00',
+      });
+
+      await normalizeLikedAtFormats(db);
+
+      final rows = await db.query(tableAccountLike);
+      expect(rows.single[columnLikedAt], '2026-12-19T10:00:00.000Z',
+          reason: 'Likes made by the new code carry an ISO "T"; a legacy value with a '
+              'space sorts below every new like made the same day');
     });
 
     test('Should index the columns the hot lookups filter on', () async {

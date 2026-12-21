@@ -8,6 +8,7 @@ import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 
 import 'package:quax/client/http_client.dart';
+import 'package:quax/client/browser_fingerprint.dart';
 
 import 'constants.dart';
 import 'cubic_curve.dart';
@@ -20,7 +21,7 @@ typedef TransactionReader = Future<String> Function(
   Future<void>? abortTrigger,
 });
 
-const _defaultDiscoveryTimeout = Duration(seconds: 15);
+const _defaultDiscoveryTimeout = Duration(seconds: 30);
 
 class ClientTransaction {
   final List<int> _keyBytes;
@@ -45,7 +46,7 @@ class ClientTransaction {
     TransactionReader? reader,
     int maxDepth = 6,
     int requestBudget = 64,
-    Duration assetTimeout = const Duration(seconds: 5),
+    Duration assetTimeout = const Duration(seconds: 10),
     DateTime? deadline,
   }) async {
     if (maxDepth < 0 || requestBudget < 1) {
@@ -129,7 +130,9 @@ class ClientTransaction {
               'Accept-Language': 'en-US,en;q=0.9',
               'Cache-Control': 'no-cache',
               'Referer': 'https://x.com',
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36',
+              // The same fingerprint every API request carries: a browser never
+              // switches user agents between a page and its own fetches.
+              'User-Agent': browserUserAgent,
               'X-Twitter-Active-User': 'yes',
               'X-Twitter-Client-Language': 'en',
             }
@@ -204,9 +207,14 @@ class ClientTransaction {
   ///
   /// Legacy pages name `ondemand.s.<hash>a.js` directly. Named x-web references
   /// (`sign.o-*.js`) remain the fast path. Hashed builds expose no filename, so
-  /// discovery follows at most two static import levels and inspects lazy
-  /// `import(path).then(module => module.default())` candidates for signing
-  /// content. Every wave is bounded, concurrent, and stops at the first hit.
+  /// discovery follows static imports at most two levels deep and recognizes
+  /// lazy `import(path).then(module => module.default())` candidates by their
+  /// signing content. Each asset is inspected the moment its own body arrives,
+  /// not after its whole wave settles — the current build hides the signing
+  /// chunk behind `startup-dynamic` next to a multi-megabyte vendor bundle, and
+  /// waiting out that wave blew the derivation deadline on slow connections.
+  /// The walk stays bounded: static depth, imported-asset count, request
+  /// budget, per-asset timeout and the overall deadline.
   static Future<({String url, int requests})> _findIndicesFileUrl(
     String html, {
     required TransactionReader read,
@@ -240,102 +248,134 @@ class ClientTransaction {
       throw Exception("Couldn't find the x-web entry script");
     }
 
-    final seen = <String>{for (final entry in entries) entry.toString()};
-    var importedAssets = 0;
-    var requests = 0;
-    var level = entries.toList();
-
-    for (var depth = 0; ; depth++) {
-      _checkDeadline(abort);
-      final affordable = level.take(requestBudget - requests).toList();
-      if (affordable.isEmpty) break;
-      requests += affordable.length;
-      final scanned = await _scanAssets(affordable, read, assetTimeout, abort);
-      if (scanned.namedUrl != null) {
-        return (url: scanned.namedUrl!, requests: requests);
-      }
-
-      // Dynamic candidates are not filtered by [seen]: a modulepreload link may
-      // already have fetched the signing chunk before we found its default import.
-      _checkDeadline(abort);
-      final candidates = _importLinks(
-        scanned.bodies,
-        defaultImportRegex,
-      ).take(maxImportedAssets).take(requestBudget - requests).toList();
-      if (candidates.isNotEmpty) {
-        requests += candidates.length;
-        final dynamic = await _scanAssets(
-          candidates,
-          read,
-          assetTimeout,
-          abort,
-        );
-        if (dynamic.namedUrl != null) {
-          return (url: dynamic.namedUrl!, requests: requests);
-        }
-        for (final entry in dynamic.bodies.entries) {
-          if (indicesRegex.allMatches(entry.value).length >= 2) {
-            return (url: entry.key.toString(), requests: requests);
-          }
-        }
-      }
-
-      // Page entries are level zero. Follow at most two additional static levels
-      // and at most 32 imported assets beyond those entries.
-      if (depth >= maxStaticImportDepth || depth + 1 >= maxDepth) break;
-      _checkDeadline(abort);
-      final remainingAssets = maxImportedAssets - importedAssets;
-      level = _importLinks(scanned.bodies, staticImportRegex)
-          .where((uri) => !seen.contains(uri.toString()))
-          .take(remainingAssets)
-          .take(requestBudget - requests)
-          .toList();
-      importedAssets += level.length;
-      seen.addAll(level.map((uri) => uri.toString()));
-    }
-
-    throw Exception("Couldn't find ondemand file index");
-  }
-
-  static Future<({String? namedUrl, Map<Uri, String> bodies})> _scanAssets(
-    List<Uri> urls,
-    TransactionReader read,
-    Duration assetTimeout,
-    Completer<void> abort,
-  ) async {
     final waveAbort = Completer<void>();
-    final abortSubscription = abort.future.asStream().listen((_) {
+    final deadlineLink = abort.future.asStream().listen((_) {
       _completeAbort(waveAbort);
     });
-    final pending = <Uri, Future<({Uri uri, String? body})>>{
-      for (final uri in urls)
-        uri: _readAsset(uri, read, assetTimeout, waveAbort.future),
+    final pending = <Uri, Future<({Uri uri, String? body})>>{};
+    // Static-import depth per URI (page entries are level 0); doubles as the
+    // cycle guard for static following.
+    final depthOf = <String, int>{
+      for (final entry in entries) entry.toString(): 0,
     };
-    final bodies = <Uri, String>{};
+    // Bodies scanned without a hit, kept so a URI that later turns out to be a
+    // signing candidate (modulepreload, or first seen as a static import) is
+    // content-checked without a second fetch.
+    final bodies = <String, String>{};
+    // URIs reached through a lazy default import: the hashed build gives them
+    // no filename, so the signing indices are recognized by content.
+    final signingCandidates = <String>{};
+    var requests = 0;
+    var importedAssets = 0;
+    var signingFetches = 0;
+
+    ({String url, int requests})? enqueue(
+      Uri uri,
+      int depth, {
+      required bool signing,
+    }) {
+      final key = uri.toString();
+      if (uri.scheme != 'https' && uri.scheme != 'http') {
+        return null;
+      }
+      if (signing) {
+        signingCandidates.add(key);
+        // An already-scanned URI is content-checked here, not re-fetched.
+        final cached = bodies[key];
+        if (cached != null) {
+          return indicesRegex.allMatches(cached).length >= 2
+              ? (url: key, requests: requests)
+              : null;
+        }
+        // Not filtered by [depthOf]: a modulepreload link may reference the
+        // signing chunk before any body names it.
+        if (pending.containsKey(uri) ||
+            signingFetches >= maxImportedAssets ||
+            requests >= requestBudget) {
+          return null;
+        }
+        signingFetches++;
+        requests++;
+        pending[uri] = _readAsset(uri, read, assetTimeout, waveAbort.future);
+        return null;
+      }
+      if (depthOf.containsKey(key) ||
+          pending.containsKey(uri) ||
+          importedAssets >= maxImportedAssets ||
+          requests >= requestBudget) {
+        return null;
+      }
+      depthOf[key] = depth;
+      importedAssets++;
+      requests++;
+      pending[uri] = _readAsset(uri, read, assetTimeout, waveAbort.future);
+      return null;
+    }
+
+    // Returns the indices URL when this body settles discovery, otherwise
+    // schedules the body's imports (as their own asset reads) and returns null.
+    ({String url, int requests})? process(Uri uri, String body) {
+      final key = uri.toString();
+      bodies[key] = body;
+
+      final named = indicesFileRegex.firstMatch(body);
+      if (named != null) {
+        return (url: uri.resolve(named.group(0)!).toString(), requests: requests);
+      }
+
+      if (signingCandidates.contains(key)) {
+        return indicesRegex.allMatches(body).length >= 2
+            ? (url: key, requests: requests)
+            : null;
+      }
+
+      final depth = depthOf[key] ?? 0;
+      if (depth < maxStaticImportDepth && depth + 1 < maxDepth) {
+        for (final match in staticImportRegex.allMatches(body)) {
+          final found = enqueue(
+            uri.resolve(match.group(2)!),
+            depth + 1,
+            signing: false,
+          );
+          if (found != null) return found;
+        }
+      }
+      if (depth + 1 < maxDepth) {
+        for (final match in defaultImportRegex.allMatches(body)) {
+          final found = enqueue(
+            uri.resolve(match.group(2)!),
+            depth + 1,
+            signing: true,
+          );
+          if (found != null) return found;
+        }
+      }
+      return null;
+    }
 
     try {
+      for (final entry in entries) {
+        requests++;
+        pending[entry] = _readAsset(entry, read, assetTimeout, waveAbort.future);
+      }
       while (pending.isNotEmpty) {
         final result = await Future.any(pending.values);
         _checkDeadline(abort);
         pending.remove(result.uri);
         final body = result.body;
         if (body == null) continue;
-
-        final named = indicesFileRegex.firstMatch(body);
-        if (named != null) {
-          return (
-            namedUrl: result.uri.resolve(named.group(0)!).toString(),
-            bodies: bodies,
-          );
+        final found = process(result.uri, body);
+        if (found != null) {
+          return found;
         }
-        bodies[result.uri] = body;
       }
-      return (namedUrl: null, bodies: bodies);
     } finally {
-      // Cancelling the wave also aborts sibling HTTP reads after an early hit.
+      // Cancelling the wave also aborts the HTTP reads left in flight.
       if (pending.isNotEmpty) _completeAbort(waveAbort);
-      await abortSubscription.cancel();
+      await deadlineLink.cancel();
     }
+
+    throw Exception("Couldn't find ondemand file index");
   }
 
   static Future<({Uri uri, String? body})> _readAsset(
@@ -364,21 +404,6 @@ class ClientTransaction {
     }
   }
 
-  static List<Uri> _importLinks(Map<Uri, String> bodies, RegExp pattern) {
-    final links = <Uri>[];
-    final seen = <String>{};
-    for (final entry in bodies.entries) {
-      for (final match in pattern.allMatches(entry.value)) {
-        final uri = entry.key.resolve(match.group(2)!);
-        if ((uri.scheme == 'https' || uri.scheme == 'http') &&
-            seen.add(uri.toString())) {
-          links.add(uri);
-        }
-      }
-    }
-    return links;
-  }
-
   /// The 2-D frame array the animation key is derived from.
   ///
   /// Every index and parse here reads markup X owns and reshapes whenever they
@@ -397,7 +422,16 @@ class ClientTransaction {
       );
     }
 
-    final frames = doc.querySelectorAll('[id^="loading-x-anim"]');
+    // The frames are read from the body only, matching the original algorithm:
+    // the page also carries a <style id="loading-x-anim-css"> in the head, and
+    // a document-wide selector would let keyBytes[5] % length land on it — a
+    // frame with no path, failing derivation on about one response in six (the
+    // verification key rotates per response).
+    final body = doc.querySelector('body');
+    if (body == null) {
+      throw Exception('the home page has no body to read animation frames from');
+    }
+    final frames = body.querySelectorAll('[id^="loading-x-anim"]');
     if (frames.isEmpty) {
       throw Exception('no loading-x-anim frames in the home page markup');
     }

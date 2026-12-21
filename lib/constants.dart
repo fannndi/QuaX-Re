@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:quax/app/design_tokens.dart';
 
+export 'package:quax/client/browser_fingerprint.dart';
+
 /// The one native bridge the fork owns. Every Dart call has to use this name;
 /// a typo in one local copy only surfaced as a runtime MissingPluginException.
 const quaxMethodChannel = MethodChannel('browser_resolver');
@@ -71,8 +73,8 @@ const optionThemeTrueBlack = 'theme.true_black';
 const optionShowNavigationLabels = 'theme.show_navigation_labels';
 const optionUseAbsoluteTimestamp = "option.absolute_timestamp";
 
-/// The two monochrome palettes. Graphite is a true neutral, Stone carries a
-/// slight warm cast; both keep the same surface ladder and contrast.
+/// The monochrome palette. Graphite is a true neutral and the only palette;
+/// the surface ladder and contrast are shared by every theme.
 const themeColors = {'graphite': AppPalette.graphiteSeed};
 const defaultThemeColor = 'graphite';
 
@@ -81,13 +83,6 @@ const optionTweetsHideSensitive = 'tweets.hide_sensitive';
 const optionLikedFirstToastShown = 'saved.liked_first_toast_shown';
 
 const optionNonConfirmationBiasMode = 'other.improve_non_confirmation_bias';
-
-final Map<String, String> userAgentHeader = {
-  'user-agent': "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.3",
-  "Pragma": "no-cache",
-  "Cache-Control": "no-cache",
-  // "If-Modified-Since": "Sat, 1 Jan 2000 00:00:00 GMT",
-};
 
 const String bearerToken =
     "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";

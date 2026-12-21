@@ -333,6 +333,59 @@ void main() {
             'A failed re-encryption must leave the only good session untouched',
       );
     });
+
+    test(
+      'Should keep healthy accounts readable when one stored session cannot be decrypted',
+      () async {
+        SessionCrypto.debugOverride = (method, arguments) async {
+          final text = arguments['text'] as String;
+          if (method == 'decryptSession' && text == 'BAD') {
+            throw StateError('Session key is missing');
+          }
+          if (method == 'encryptSession') {
+            return '${SessionCrypto.encryptedPrefix}${base64Url.encode(utf8.encode(text))}';
+          }
+          return utf8.decode(base64Url.decode(text));
+        };
+        await Repository().migrate();
+        final db = await Repository.writable();
+        const goodHeader = '{"Cookie":"auth_token=good;ct0=x"}';
+        await db.insert(tableAccounts, {
+          'id': 'bad',
+          'auth_header': '${SessionCrypto.encryptedPrefix}BAD',
+          'screen_name': 'bad',
+          columnLocalId: 'local-bad',
+        });
+        await db.insert(tableAccounts, {
+          'id': 'good',
+          'auth_header':
+              '${SessionCrypto.encryptedPrefix}${base64Url.encode(utf8.encode(goodHeader))}',
+          'screen_name': 'good',
+          columnLocalId: 'local-good',
+        });
+
+        final accounts = await getAccounts();
+        final good = accounts.firstWhere((a) => a.id == 'good');
+        final bad = accounts.firstWhere((a) => a.id == 'bad');
+
+        expect(
+          good.authHeader,
+          goodHeader,
+          reason:
+              'A Keystore key lost after a restore must not take the other logins down with the one undecryptable row',
+        );
+        expect(
+          bad.authHeader,
+          isNull,
+          reason: 'The undecryptable row is kept headerless so the selector skips it',
+        );
+        expect(
+          bad.isSessionExpired,
+          isTrue,
+          reason: 'The account sheet must offer a re-login for the undecryptable session',
+        );
+      },
+    );
   });
 
   group('importAccounts()', () {

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:quax/client/accounts.dart';
 import 'package:quax/client/headers.dart';
 import 'package:quax/client/http_client.dart';
 import 'dart:async';
@@ -50,11 +49,5 @@ class XRegularAccount {
     // GraphQL operations that X now requires as POST send a JSON body.
     return await quaxHttpClient.post(uri,
         headers: {...?headers, ...baseHeaders, 'Content-Type': 'application/json'}, body: body);
-  }
-
-  Future<void> deleteAccount(String id) async {
-    // Also removes the local likes owned by this account; the shared tweet
-    // bodies are cleaned up only when no other account still references them.
-    await deleteAccountAndLocalLikes(id);
   }
 }

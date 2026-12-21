@@ -302,13 +302,6 @@ class LibraryModel extends Store<List<LibraryEntry>> {
     return volumes;
   }
 
-  /// Whether the configured folder still exists. A removed SD card must show a
-  /// reconnect screen, not silently launch the folder picker.
-  Future<bool> get storageAvailable async {
-    final path = libraryPath;
-    return path.isNotEmpty && await Directory(path).exists();
-  }
-
   /// Looks for media folders that can become the library without moving
   /// anything. The old Hentoid layout (`<volume>/X/QuaXLibrary`) and the
   /// conventional parents are checked first; one level below each volume root
@@ -1381,20 +1374,6 @@ class LibraryModel extends Store<List<LibraryEntry>> {
     );
   }
 
-  /// Configures [pickedPath] into the visible library root, without running the
-  /// system picker (the settings screen picks the folder itself).
-  ///
-  /// Fails (returns false, [error] filled) when the pick landed on storage the
-  /// plain file API cannot write to — most often the SD card without Android's
-  /// all-files-access grant (Hentoid solves it with SAF; this fork opens the
-  /// all-files-access screen instead of carrying a whole SAF tree).
-  Future<bool> setupLibraryAt(
-    String pickedPath, {
-    ValueNotifier<String?>? error,
-  }) {
-    return _configureAt(pickedPath, error: error);
-  }
-
   /// Shows the system picker, creates the hidden subfolder, writes the
   /// `.nomedia` marker and remembers it. Returns false when no folder was
   /// chosen or the folder refused writes.
@@ -1574,22 +1553,6 @@ class LibraryModel extends Store<List<LibraryEntry>> {
       await refresh();
     }
     return allMoved;
-  }
-
-  /// Moves all media files from a folder the user picks into the library —
-  /// the door for downloads made before the library existed (or from apps
-  /// like WhatsApp).
-  Future<bool> importExisting() async {
-    if (libraryPath.isEmpty) {
-      final picked = await FilePicker.getDirectoryPath();
-      if (picked == null) return false;
-      if (!await _configureAt(picked)) return false;
-    }
-
-    final source = await FilePicker.getDirectoryPath();
-    if (source == null) return false;
-
-    return importFromDirectory(source);
   }
 
   bool _isMedia(String path) {

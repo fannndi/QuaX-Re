@@ -29,8 +29,6 @@ void main() {
         'tweet',
         const [],
         false,
-        () => 0,
-        () {},
       );
 
       expect(

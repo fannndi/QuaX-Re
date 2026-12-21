@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:quax/catcher/exceptions.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/user.dart';
 import 'package:quax/video_feed/video_feed_item.dart';
@@ -292,6 +294,78 @@ void main() {
       'home-one',
       'home-two',
     ], reason: 'The fallback still has to produce a playable video feed');
+  });
+
+  test('Should retry search after a dropped connection', () async {
+    final firstLoader = VideoFeedLoader(
+      search: (_) async => throw const SocketException('offline'),
+      home: (_) async =>
+          page([tweet(id: 'home', media: [videoMedia()])]),
+    );
+    final first = VideoFeedController(loader: firstLoader.load);
+    await first.loadMore();
+    expect(
+      first.items.map((item) => item.key),
+      ['home'],
+      reason: 'A network failure still falls back for the current reel open',
+    );
+
+    final searchCalls = <String?>[];
+    final reopened = VideoFeedLoader(
+      search: (cursor) async {
+        searchCalls.add(cursor);
+        return page([tweet(id: 'search', media: [videoMedia()])]);
+      },
+      home: (_) async => throw StateError('home must not be called'),
+    );
+    final second = VideoFeedController(loader: reopened.load);
+    await second.loadMore();
+
+    expect(
+      searchCalls,
+      [null],
+      reason:
+          'A dropped connection must not disable SearchTimeline for the rest of the process',
+    );
+    expect(
+      second.items.map((item) => item.key),
+      ['search'],
+      reason: 'The retried search is the source once the connection is back',
+    );
+  });
+
+  test('Should remember a rejected search endpoint across reel opens', () async {
+    final rotated = VideoFeedLoader(
+      search: (_) async => throw HttpException(http.Response('', 404)),
+      home: (_) async =>
+          page([tweet(id: 'home', media: [videoMedia()])]),
+    );
+    final first = VideoFeedController(loader: rotated.load);
+    await first.loadMore();
+
+    final retryCalls = <String?>[];
+    final reopened = VideoFeedLoader(
+      search: (cursor) async {
+        retryCalls.add(cursor);
+        return page([tweet(id: 'search', media: [videoMedia()])]);
+      },
+      home: (_) async =>
+          page([tweet(id: 'home', media: [videoMedia()])]),
+    );
+    final second = VideoFeedController(loader: reopened.load);
+    await second.loadMore();
+
+    expect(
+      retryCalls,
+      isEmpty,
+      reason:
+          'A rotated SearchTimeline query id must not be paid for on every reel open',
+    );
+    expect(
+      second.items.map((item) => item.key),
+      ['home'],
+      reason: 'A hard search rejection keeps the home source for the process',
+    );
   });
 
   test('Should fall back when search answers with photos only', () async {

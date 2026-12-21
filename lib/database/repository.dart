@@ -165,10 +165,31 @@ Future<void> backfillAccountLikes(DatabaseExecutor db) async {
     '''
     INSERT OR IGNORE INTO $tableAccountLike
       ($columnAccountLocalId, $columnTweetId, $columnLikedAt)
-    SELECT ?, id, COALESCE($columnLikedAt, CURRENT_TIMESTAMP)
+    SELECT ?, id,
+      CASE
+        WHEN $columnLikedAt IS NULL
+          THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHEN $columnLikedAt LIKE '____-__-__ __:__:__'
+          THEN replace($columnLikedAt, ' ', 'T') || '.000Z'
+        ELSE $columnLikedAt
+      END
     FROM $tableLikedTweet
   ''',
     [localId],
+  );
+}
+
+/// Rewrites legacy `CURRENT_TIMESTAMP` values ("YYYY-MM-DD HH:MM:SS") into the
+/// ISO-8601 UTC form new likes use. The list sorts these strings as text, and
+/// a space sorts before "T", so a legacy like would drop below every newer one
+/// made the same day.
+@visibleForTesting
+Future<void> normalizeLikedAtFormats(DatabaseExecutor db) async {
+  if (!await _tableExists(db, tableAccountLike)) return;
+  await db.execute(
+    'UPDATE $tableAccountLike '
+    "SET $columnLikedAt = replace($columnLikedAt, ' ', 'T') || '.000Z' "
+    "WHERE $columnLikedAt LIKE '____-__-__ __:__:__'",
   );
 }
 
@@ -699,10 +720,13 @@ class Repository {
           ),
         ),
       ],
+      34: [
+        Migration(Operation(normalizeLikedAtFormats)),
+      ],
     });
     await openDatabase(
       databaseName,
-      version: 33,
+      version: 34,
       onUpgrade: myMigrationPlan.call,
       onCreate: myMigrationPlan.call,
       // The plan's reverse SQL drops columns and tables. On Android versions

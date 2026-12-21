@@ -576,6 +576,114 @@ void main() {
   // Both indices come from ReorderableListView's onReorderItem, which hands the
   // target over already counted from after the source row was lifted out — so
   // no "shift down when moving later" adjustment belongs inside moveItem.
+  group('itemForUrl()', () {
+    test('Should find a transfer even when it was queued under another name', () {
+      queue.register('first.mp4', 'https://x/same.mp4', true);
+
+      expect(
+        queue.itemForUrl('https://x/same.mp4')?.fileName,
+        'first.mp4',
+        reason:
+            'The same clip can be requested from different screens with different '
+            'display names; deduplicating by name alone would download it twice',
+      );
+      expect(
+        queue.itemForUrl('https://x/other.mp4'),
+        isNull,
+        reason: 'A different rendition is a different download',
+      );
+      expect(
+        queue.itemForUrl(''),
+        isNull,
+        reason: 'An entry without a URL must never match every URL-less row',
+      );
+    });
+  });
+
+  group('duplicateOf()', () {
+    test('Should report an active transfer by URL or by name', () {
+      queue.register('clip.mp4', 'https://x/clip.mp4', true);
+
+      expect(
+        queue.duplicateOf(
+          fileName: 'other.mp4',
+          url: 'https://x/clip.mp4',
+        ),
+        DownloadDuplicate.active,
+        reason:
+            'The same bytes under another display name are still one transfer',
+      );
+      expect(
+        queue.duplicateOf(
+          fileName: 'clip.mp4',
+          url: 'https://x/other.mp4',
+        ),
+        DownloadDuplicate.active,
+        reason:
+            'A name collision would target the same file on disk, so it must '
+            'not start a second transfer either',
+      );
+    });
+
+    test('Should report a failed transfer only for the same URL', () {
+      queue.register('clip.mp4', 'https://x/clip.mp4', true);
+      queue.startRunning('clip.mp4');
+      queue.fail('clip.mp4', error: 'timeout');
+
+      expect(
+        queue.duplicateOf(
+          fileName: 'clip.mp4',
+          url: 'https://x/clip.mp4',
+        ),
+        DownloadDuplicate.failed,
+        reason: 'The partial bytes and validator can resume this exact object',
+      );
+      expect(
+        queue.duplicateOf(
+          fileName: 'clip.mp4',
+          url: 'https://x/other.mp4',
+        ),
+        DownloadDuplicate.none,
+        reason:
+            'A different rendition must replace the stale row instead of '
+            'appending to bytes from another encode',
+      );
+    });
+
+    test('Should report a finished transfer only for the same URL', () {
+      queue.register('clip.mp4', 'https://x/clip.mp4', true);
+      queue.startRunning('clip.mp4');
+      queue.markDone('clip.mp4');
+
+      expect(
+        queue.duplicateOf(
+          fileName: 'clip.mp4',
+          url: 'https://x/clip.mp4',
+        ),
+        DownloadDuplicate.finished,
+        reason: 'The saved copy can be opened instead of downloaded again',
+      );
+      expect(
+        queue.duplicateOf(
+          fileName: 'clip.mp4',
+          url: 'https://x/other.mp4',
+        ),
+        DownloadDuplicate.none,
+        reason: 'Another quality is a different download the reader asked for',
+      );
+    });
+
+    test('Should report nothing for a request the queue has never seen', () {
+      expect(
+        queue.duplicateOf(
+          fileName: 'new.mp4',
+          url: 'https://x/new.mp4',
+        ),
+        DownloadDuplicate.none,
+      );
+    });
+  });
+
   group('moveItem()', () {
     List<String> order() => queue.state.map((e) => e.fileName).toList();
 

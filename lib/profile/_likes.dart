@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:quax/client/accounts.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/profile/_feed.dart';
@@ -42,7 +43,16 @@ class ProfileLikesScreen extends StatelessWidget {
     return TweetContextScope(
       child: Scaffold(
         appBar: AppBar(title: Text(L10n.of(context).favorites)),
-        body: ProfileLikes(user: user),
+        body: ValueListenableBuilder<int>(
+          valueListenable: accountsRevision,
+          // A private timeline belongs to one session: a real switch rebuilds
+          // the feed instead of appending the new login's likes to the old
+          // list, and the key drops the previous login's state entirely.
+          builder: (context, revision, _) => ProfileLikes(
+            key: ValueKey('account-likes.$revision'),
+            user: user,
+          ),
+        ),
       ),
     );
   }

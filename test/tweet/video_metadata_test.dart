@@ -53,6 +53,35 @@ void main() {
               'instead. Otherwise the quality menu shows an empty name');
     });
 
+    test('Should estimate a rendition size from its bitrate and the clip duration', () async {
+      final urls = await TweetVideoMetadata.streamUrlsBuilderFromVariants(
+        [variant('https://video.x.com/1280x720/high.mp4', bitrate: 2176000)],
+        durationMillis: 10000,
+      )();
+
+      expect(
+        urls.qualities.single.estimatedBytes,
+        2720000,
+        reason:
+            '2.176 Mbps over 10 s is 2.72 MB. The download sheet shows this estimate '
+            'before (or instead of) an exact HEAD answer, so the math has to be right',
+      );
+    });
+
+    test('Should leave the size estimate empty when the duration is unknown', () async {
+      final urls = await build([
+        variant('https://video.x.com/1280x720/high.mp4', bitrate: 2176000),
+      ]);
+
+      expect(
+        urls.qualities.single.estimatedBytes,
+        isNull,
+        reason:
+            'Without a duration the bitrate cannot become a size; showing a made-up '
+            'number is worse than showing none',
+      );
+    });
+
     test('Should give no playable URL when the tweet has no video file at all', () async {
       late final Future<TweetVideoUrls> built;
       expect(() => built = build([]), returnsNormally,

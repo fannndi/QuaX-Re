@@ -124,9 +124,13 @@ reported as skips; `tool/record/` is the harness that covers them, because it ha
 `client.dart` is the `Twitter` facade over `dart_twitter_api`. `_QuackerTwitterClient.fetch()`
 asks the pure `AccountSelector` (`account_selector.dart`) for a healthy account and retries on
 another on error. Health signals: rate limits (429) are per-endpoint and remembered in memory by
-`RateLimitTracker`; not-found (404) / rejected sessions (401) are per-account, persisted
-(`recordNotFound` / `recordAccountSuccess` in `accounts.dart`) and only influence ordering — the
+`RateLimitTracker`; rejected sessions (401) are per-account, persisted (`recordAccountSuccess` in
+`accounts.dart`) and only influence ordering — the
 selector always falls back to flagged accounts, so errors surface from real responses, not flags.
+A 404 is treated as endpoint-level (a rotated queryId or deleted resource), never as an account
+fault — so it neither flags nor cools down an account. Stored session headers are decrypted only
+for the account actually tried, and a row whose header cannot be decrypted is shown as an expired
+session instead of failing every read.
 Network-level failures never taint account health (one retry after 1s). Dedicated error widgets in
 `ui/errors.dart`: `RateLimitedException`, `NoWorkingAccountException`, `NoAccountAvailableException`
 (guest request first). Anything else surfaces as `HttpException`; retry re-runs `fetch()`.
@@ -140,7 +144,7 @@ model: they stay in the schema only so an upgraded install never drops posts a p
 saved (`repository_test.dart` pins this). The subscription/group tables are likewise retained
 for upgrade compatibility only - no model or screen reads them.
 
-Current schema version is in `Repository.migrate()` (`version: 33`); the test
+Current schema version is in `Repository.migrate()` (`version: 34`); the test
 `Should end at the newest schema version` pins it, so adding a step means bumping both.
 Column names that appear in more than one file (the migration, the entity, the query) are
 constants in `repository.dart` — `in_feed` had three spellings across three files and the
@@ -238,7 +242,14 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   save dialog. A native foreground service owns progress and its notification actions;
   the queue is persisted (`downloads.json`), one transfer at a time, with pause/resume, Range
   resume, retries, space and integrity checks. No in-app player: gallery media opens in the system
-  viewer through a FileProvider.
+  viewer through a FileProvider. Re-requesting media that is already queued or saved is
+  deduplicated by exact URL (`DownloadsModel.duplicateOf`; for finished files the library ledger,
+  not the bounded queue history, is the durable record) and a saved copy offers Open / Download
+  again instead of a second file. Video and GIF downloads first open a sheet with an editable file
+  name and X's MP4 renditions (resolution, bitrate, bitrate × duration size estimate refined by a
+  HEAD probe). A Wi-Fi ↔ cellular switch is pushed by a native `ConnectivityManager` callback
+  (`NetworkMonitor`): the running socket is aborted at once, its partial bytes stay for a Range
+  resume, and the auto-resume budget resets so flapping networks do not leave the queue dead.
 - A process death leaves a trace in `filesDir/crashes.log` (rotated at 256 KB, one backup, query
   strings stripped because X URLs carry the userId and search terms). Dart writes it from
   `runZonedGuarded`/`FlutterError.onError`, Kotlin from `Thread.setDefaultUncaughtExceptionHandler`;

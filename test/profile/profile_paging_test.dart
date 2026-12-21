@@ -1,11 +1,7 @@
 import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quax/client/client.dart';
 import 'package:quax/profile/media_grid/media_grid_items/media_grid_item.dart';
 import 'package:quax/profile/profile_paging.dart';
-
-TweetChain chain(String id) =>
-    TweetChain(id: id, tweets: const [], isPinned: false);
 
 MediaGridItem media(String tweetId, int index, {String? mediaId}) =>
     PhotoGridItem(
@@ -21,34 +17,6 @@ MediaGridItem media(String tweetId, int index, {String? mediaId}) =>
     );
 
 void main() {
-  test('Should dedupe overlapping profile tweet pages without changing server order', () {
-    final seen = <String>{};
-
-    final first = uniqueTweetChains([chain('a'), chain('b'), chain('a')], seen);
-    final second = uniqueTweetChains([
-      chain('b'),
-      chain('c'),
-      chain('b'),
-      chain('d'),
-    ], seen);
-
-    expect(
-      first.map((item) => item.id),
-      ['a', 'b'],
-      reason: 'The first occurrence in server order wins, including duplicates within one page',
-    );
-    expect(
-      second.map((item) => item.id),
-      ['c', 'd'],
-      reason: 'An overlap at the start or middle of a page must not suppress the fresh chains after it',
-    );
-    expect(
-      seen,
-      {'a', 'b', 'c', 'd'},
-      reason: 'Later pages need the full identity set, not only the identities from the last page',
-    );
-  });
-
   test('Should dedupe profile media by tweet and media identity', () {
     final seen = <({String tweetId, Object mediaId})>{};
     final first = uniqueMediaItems([

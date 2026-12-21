@@ -40,9 +40,9 @@ class RateLimitedException with SyntheticException implements Exception {
   String toString() => 'Rate limited';
 }
 
-/// Thrown when every account that was actually tried returned a 404, which on X
-/// usually means the accounts are no longer correctly authenticated. Surfaced
-/// with a dedicated, actionable error widget rather than reported to the crash
+/// Thrown when every account that was tried came back with a rejected session
+/// (401) or not found (404), so no request could be answered. Surfaced with a
+/// dedicated, actionable error widget rather than reported to the crash
 /// catcher.
 class NoWorkingAccountException with SyntheticException implements Exception {
   @override

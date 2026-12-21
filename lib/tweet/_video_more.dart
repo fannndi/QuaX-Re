@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:pref/pref.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/tweet/video_quality.dart';
 import 'package:quax/tweet/_video_controls.dart';
 import 'package:quax/utils/downloads.dart';
@@ -94,7 +95,12 @@ class _VideoMoreButtonState extends State<VideoMoreButton> {
               title: Text(L10n.of(sheetContext).download),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                downloadTweetVideo(context, widget.username, widget.downloadUrl);
+                downloadTweetVideo(
+                  context,
+                  widget.username,
+                  widget.downloadUrl,
+                  widget.qualities,
+                );
               },
             ),
           ],
@@ -140,7 +146,12 @@ Future<void> _openQualitySheet(
   await controller.setVolume(volume);
 }
 
-Future<void> downloadTweetVideo(BuildContext context, String username, String? downloadUrl) async {
+Future<void> downloadTweetVideo(
+  BuildContext context,
+  String username,
+  String? downloadUrl,
+  List<TweetVideoQuality> qualities,
+) async {
   if (downloadUrl == null) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(L10n.current.download_media_no_url),
@@ -150,8 +161,20 @@ Future<void> downloadTweetVideo(BuildContext context, String username, String? d
 
   final videoUri = Uri.parse(downloadUrl);
   final fileName = '$username-${p.basename(videoUri.path)}';
+  final choice = await showVideoDownloadSheet(
+    context,
+    defaultFileName: fileName,
+    qualities: qualities,
+    fallbackUrl: downloadUrl,
+  );
+  if (choice == null || !context.mounted) return;
 
-  await downloadUriToPickedFile(context, videoUri, fileName, prefs: PrefService.of(context));
+  await downloadUriToPickedFile(
+    context,
+    Uri.parse(choice.url),
+    choice.fileName,
+    prefs: PrefService.of(context, listen: false),
+  );
 }
 
 class _SpeedSheet extends StatelessWidget {

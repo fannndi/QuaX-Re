@@ -1,5 +1,21 @@
 part of 'client.dart';
 
+/// Timeline bodies arrive as untrusted JSON: a reshaped response can serve a
+/// non-map instruction or a non-list `entries`/`items`. Those read as an empty
+/// page instead of letting one shape change throw the whole response away.
+List<Map<String, dynamic>> _timelineInstructions(dynamic raw) => raw is List
+    ? raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList()
+    : const <Map<String, dynamic>>[];
+
+List<dynamic> _timelineList(dynamic raw) =>
+    raw is List ? raw : const <dynamic>[];
+
+/// Null-safe field step for nested timeline JSON: a non-map reads as absent.
+dynamic _field(dynamic node, String key) => node is Map ? node[key] : null;
+
 TwitterError? _graphqlErrorIn(Map<String, dynamic> body) {
   final errors = body['errors'];
   if (errors is! List || errors.isEmpty) return null;
@@ -147,8 +163,9 @@ PaginatedUsers parseFollows(Map<String, dynamic> body) {
 bool isNotPromoted(Map<String, dynamic> item) {
   final bool entryIdContainsPromoted =
       item['entryId']?.contains("promoted") ?? false;
+  final itemContent = _field(item['item'], 'itemContent');
   final bool hasPromotedMetadata =
-      item['item']?['itemContent']?.containsKey("promotedMetadata") ?? false;
+      itemContent is Map && itemContent.containsKey("promotedMetadata");
   return !(entryIdContainsPromoted || hasPromotedMetadata);
 }
 
@@ -177,7 +194,10 @@ TweetWithCard? _parseTweet(dynamic result) {
 /// [item] is the node holding `itemContent` — a timeline entry's `content`, or a
 /// media-grid item's `item`.
 Map<String, dynamic>? _tweetResultOf(Map<String, dynamic> item) {
-  final result = item["itemContent"]?["tweet_results"]?["result"];
+  final result = _field(
+    _field(_field(item, 'itemContent'), 'tweet_results'),
+    'result',
+  );
   if (result is! Map<String, dynamic>) return null;
 
   if (result["__typename"] == "TweetWithVisibilityResults" &&
@@ -196,7 +216,7 @@ String? _tweetIdOf(Map<String, dynamic> result) {
 List<TweetChain> createTweetChains(List<dynamic> addEntries) {
   List<TweetChain> replies = [];
 
-  for (var entry in addEntries) {
+  for (final entry in addEntries.whereType<Map>()) {
     final entryId = entry['entryId'];
     if (entryId is! String) continue;
 
@@ -204,7 +224,10 @@ List<TweetChain> createTweetChains(List<dynamic> addEntries) {
       final content = entry['content'];
       if (content is! Map<String, dynamic>) continue;
 
-      final tweetResult = content['itemContent']?['tweet_results']?['result'];
+      final tweetResult = _field(
+        _field(content['itemContent'], 'tweet_results'),
+        'result',
+      );
 
       // This may happen for tweets that x.com cannot open neither
       if (tweetResult is! Map<String, dynamic>) continue;
@@ -240,13 +263,14 @@ List<TweetChain> createTweetChains(List<dynamic> addEntries) {
       List<TweetWithCard> tweets = [];
 
       // TODO: This is missing tombstone support
-      final items = entry['content']?['items'];
+      final content = entry['content'];
+      final items = content is Map ? content['items'] : null;
       for (final item
           in (items is List
               ? items.whereType<Map<String, dynamic>>()
               : const <Map<String, dynamic>>[])) {
         if (!isNotPromoted(item)) continue;
-        final itemContent = item['item']?['itemContent'];
+        final itemContent = _field(item['item'], 'itemContent');
         if (itemContent?['itemType'] != 'TimelineTweet') continue;
         final tweet = _parseTweet(itemContent?['tweet_results']?['result']);
         if (tweet != null) {
@@ -293,7 +317,8 @@ List<TweetChain> createTweets(
     } else if (entryId.startsWith('profile-grid-') ||
         entryId.startsWith('profile-photo-grid-')) {
       // We got a tweet queried from the media tab
-      final items = entry['content']?['items'];
+      final content = entry['content'];
+      final items = content is Map ? content['items'] : null;
       for (final mediaTweet
           in (items is List
               ? items.whereType<Map<String, dynamic>>()
@@ -321,12 +346,13 @@ List<TweetChain> createTweets(
       List<TweetWithCard> tweets = [];
 
       // TODO: This is missing tombstone support
-      final items = entry['content']?['items'];
+      final content = entry['content'];
+      final items = content is Map ? content['items'] : null;
       for (final item
           in (items is List
               ? items.whereType<Map<String, dynamic>>()
               : const <Map<String, dynamic>>[])) {
-        final itemContent = item['item']?['itemContent'];
+        final itemContent = _field(item['item'], 'itemContent');
         if (itemContent?['itemType'] != 'TimelineTweet') continue;
         final tweet = _parseTweet(itemContent?['tweet_results']?['result']);
         if (tweet != null) {
@@ -349,9 +375,11 @@ List<TweetChain> createTweets(
 
 /// Reads a TweetDetail body: the focal tweet and the conversation under it.
 TweetStatus parseTweetDetail(Map<String, dynamic> result) {
-  var instructions = List.from(
-    result['data']?['threaded_conversation_with_injections_v2']?['instructions'] ??
-        [],
+  var instructions = _timelineInstructions(
+    _field(
+      _field(result['data'], 'threaded_conversation_with_injections_v2'),
+      'instructions',
+    ),
   );
   if (instructions.isEmpty) {
     return TweetStatus(chains: [], cursorBottom: null, cursorTop: null);
@@ -364,10 +392,10 @@ TweetStatus parseTweetDetail(Map<String, dynamic> result) {
     return TweetStatus(chains: [], cursorBottom: null, cursorTop: null);
   }
 
-  var addEntries = List.from(addEntriesInstructions['entries'] ?? const []);
-  var repEntries = List.from(
-    instructions.where((e) => e['type'] == 'TimelineReplaceEntry'),
-  );
+  var addEntries = _timelineList(addEntriesInstructions['entries']);
+  var repEntries = instructions
+      .where((e) => e['type'] == 'TimelineReplaceEntry')
+      .toList();
 
   // TODO: Could this use createUnconversationedChains at some point?
   var chains = createTweetChains(addEntries);
@@ -412,22 +440,22 @@ TweetStatus parseSearchTimeline(
 }
 
 TweetStatus _createChainsFromGridModule(Map<String, dynamic> timeline) {
-  var instructions = List.from(timeline['timeline']?['instructions'] ?? []);
-  var addEntries = List.from(
+  var instructions = _timelineInstructions(
+    _field(timeline['timeline'], 'instructions'),
+  );
+  var addEntries = _timelineList(
     instructions.firstWhereOrNull(
           (e) => e['type'] == 'TimelineAddEntries',
-        )?['entries'] ??
-        [],
+        )?['entries'],
   );
-  var addModItems = List.from(
+  var addModItems = _timelineList(
     instructions.firstWhereOrNull(
           (e) => e['type'] == 'TimelineAddToModule',
-        )?['moduleItems'] ??
-        [],
+        )?['moduleItems'],
   );
-  var repEntries = List.from(
-    instructions.where((e) => e['type'] == 'TimelineReplaceEntry'),
-  );
+  var repEntries = instructions
+      .where((e) => e['type'] == 'TimelineReplaceEntry')
+      .toList();
 
   String? cursorBottom = getCursor(
     addEntries,
@@ -438,25 +466,27 @@ TweetStatus _createChainsFromGridModule(Map<String, dynamic> timeline) {
   String? cursorTop = getCursor(addEntries, repEntries, 'cursor-top', 'Top');
 
   var moduleItems = [
-    ...addEntries
-        .where((e) => e['content']?['entryType'] == 'TimelineTimelineModule')
-        .expand((e) => List.from(e['content']?['items'] ?? [])),
+    ...addEntries.whereType<Map>().where((e) {
+      return _field(e['content'], 'entryType') == 'TimelineTimelineModule';
+    }).expand((e) => _timelineList(_field(e['content'], 'items'))),
     ...addModItems,
   ];
 
   List<TweetChain> chains = [];
   for (final item in moduleItems.whereType<Map>()) {
+    final node = item['item'];
     var result =
-        item['item']?['itemContent']?['tweet_results']?['result'] ??
-        item['item']?['content']?['tweetResult']?['result'] ??
-        item['item']?['content']?['tweet_results']?['result'];
-    result = result?['rest_id'] != null ? result : result?['tweet'];
-    if (result?['rest_id'] == null) continue;
-    final tweet = _parseTweet(result);
-    if (tweet == null) continue;
-    chains.add(
-      TweetChain(id: result['rest_id'], tweets: [tweet], isPinned: false),
+        _field(_field(_field(node, 'itemContent'), 'tweet_results'), 'result') ??
+        _field(_field(_field(node, 'content'), 'tweetResult'), 'result') ??
+        _field(_field(_field(node, 'content'), 'tweet_results'), 'result');
+    final restId = _field(result, 'rest_id') ??
+        _field(_field(result, 'tweet'), 'rest_id');
+    if (restId is! String) continue;
+    final tweet = _parseTweet(
+      _field(result, 'rest_id') != null ? result : _field(result, 'tweet'),
     );
+    if (tweet == null) continue;
+    chains.add(TweetChain(id: restId, tweets: [tweet], isPinned: false));
   }
 
   return TweetStatus(
@@ -556,21 +586,22 @@ TweetStatus createUnconversationedChainsGraphql(
 }) {
   // A timeline body X has reshaped arrives without the wrapper or the entries
   // this reads; an empty page is what it means, not a reason to throw.
-  var instructions = List.from(result['timeline']?['instructions'] ?? const []);
+  var instructions = _timelineInstructions(
+    _field(result['timeline'], 'instructions'),
+  );
   if (instructions.isEmpty ||
       !instructions.any((e) => e['type'] == 'TimelineAddEntries')) {
     return TweetStatus(chains: [], cursorBottom: null, cursorTop: null);
   }
 
-  var addEntries = List.from(
+  var addEntries = _timelineList(
     instructions.firstWhere(
-          (e) => e['type'] == 'TimelineAddEntries',
-        )['entries'] ??
-        const [],
+      (e) => e['type'] == 'TimelineAddEntries',
+    )['entries'],
   );
-  var repEntries = List.from(
-    instructions.where((e) => e['type'] == 'TimelineReplaceEntry'),
-  );
+  var repEntries = instructions
+      .where((e) => e['type'] == 'TimelineReplaceEntry')
+      .toList();
 
   String? cursorBottom = getCursor(
     addEntries,
@@ -660,21 +691,21 @@ TweetStatus createUnconversationedChains(
   String tweetIndicator,
   List<String> pinnedTweets,
   bool showPinnedTweet,
-  int Function() getTweetsCounter,
-  void Function() increaseTweetCounter,
 ) {
   final timeline =
       result["data"]?["user"]?["result"]?["timeline_v2"] ??
       result["data"]?["user"]?["result"]?["timeline"];
-  var instructions = List.from(timeline?['timeline']?['instructions'] ?? []);
+  var instructions = _timelineInstructions(
+    _field(_field(timeline, 'timeline'), 'instructions'),
+  );
   var addEntriesInstructions = instructions.firstWhereOrNull(
     (e) => e['type'] == 'TimelineAddEntries',
   );
   var addModEntriesInstructions = instructions.firstWhereOrNull(
     (e) => e['type'] == 'TimelineAddToModule',
   );
-  List addModEntries = List.from(
-    addModEntriesInstructions?['moduleItems'] ?? [],
+  List addModEntries = _timelineList(
+    addModEntriesInstructions?['moduleItems'],
   );
 
   if (addEntriesInstructions == null && addModEntries.isEmpty) {
@@ -684,10 +715,10 @@ TweetStatus createUnconversationedChains(
   var addPinnedTweetsInstructions = instructions.firstWhereOrNull(
     (e) => e['type'] == 'TimelinePinEntry',
   );
-  var addEntries = List.from(addEntriesInstructions?['entries'] ?? []);
-  var repEntries = List.from(
-    instructions.where((e) => e['type'] == 'TimelineReplaceEntry'),
-  );
+  var addEntries = _timelineList(addEntriesInstructions?['entries']);
+  var repEntries = instructions
+      .where((e) => e['type'] == 'TimelineReplaceEntry')
+      .toList();
   List addPinnedEntries = List<dynamic>.empty(growable: true);
   if (addPinnedTweetsInstructions != null) {
     addPinnedEntries.add(addPinnedTweetsInstructions['entry']);
@@ -706,23 +737,20 @@ TweetStatus createUnconversationedChains(
   //var debugTweets2 = json.encode(addEntries);
   var pinnedChains = createTweets(addPinnedEntries, true);
 
-  for (final addModEntry in addModEntries) {
-    final entryId =
-        addModEntry['entryId'] as String? ??
-        addModEntry['entry_id'] as String? ??
-        '';
+  for (final addModEntry in addModEntries.whereType<Map>()) {
+    final rawEntryId = addModEntry['entryId'] ?? addModEntry['entry_id'];
+    final entryId = rawEntryId is String ? rawEntryId : '';
     if (entryId.startsWith('profile-grid-')) {
-      Map<String, dynamic>? tweetResult =
-          addModEntry['item']?['content']?['tweetResult']?['result'];
-      tweetResult ??=
-          addModEntry['item']?['itemContent']?['tweet_results']?['result'];
-      tweetResult ??=
-          addModEntry['item']?['content']?['tweet_results']?['result'];
+      final node = addModEntry['item'];
+      final tweetResult =
+          _field(_field(_field(node, 'content'), 'tweetResult'), 'result') ??
+          _field(_field(_field(node, 'itemContent'), 'tweet_results'), 'result') ??
+          _field(_field(_field(node, 'content'), 'tweet_results'), 'result');
       // fromGraphqlJson handles the TweetWithVisibilityResults wrapper itself
-      final id = tweetResult == null
-          ? null
-          : (tweetResult['rest_id'] ?? tweetResult['tweet']?['rest_id'])
-                as String?;
+      final rawId = tweetResult is Map
+          ? (tweetResult['rest_id'] ?? _field(tweetResult['tweet'], 'rest_id'))
+          : null;
+      final id = rawId is String ? rawId : null;
       final tweet = _parseTweet(tweetResult);
       if (id != null && tweet != null) {
         chains.add(TweetChain(id: id, tweets: [tweet], isPinned: false));
@@ -733,16 +761,6 @@ TweetStatus createUnconversationedChains(
   //If we want to show pinned tweets, add them before the others that we already have
   if (pinnedTweets.isNotEmpty & showPinnedTweet) {
     chains.insertAll(0, pinnedChains);
-  }
-  //To prevent infinte loading of tweets while filtering via regex , we have to count added tweets.
-  //(infinite loading originating in paged_silver_builder.dart at line 246)
-  //As soon as there is no tweet left that passes regex critera and we also reached maximum attemps
-  //to find them, than stop loading more.
-  if (chains.length < 5) {
-    increaseTweetCounter();
-    if (getTweetsCounter() > 5) {
-      cursorBottom = null;
-    }
   }
   return TweetStatus(
     chains: chains,
@@ -800,16 +818,12 @@ Future<Object> _parseRequest(_ParseRequest request) async {
             request.tweetIndicator,
             request.pinnedTweets,
             request.showPinnedTweet,
-            () => 0,
-            () {},
           )
         : createTimelineChains(
             json,
             request.tweetIndicator,
             request.pinnedTweets,
             request.showPinnedTweet,
-            () => 0,
-            () {},
           );
   }
 
@@ -1094,16 +1108,12 @@ Future<TweetStatus> parseChainsOnIsolate(
             tweetIndicator,
             pinnedTweets,
             showPinnedTweet,
-            () => 0,
-            () {},
           )
         : createTimelineChains(
             result,
             tweetIndicator,
             pinnedTweets,
             showPinnedTweet,
-            () => 0,
-            () {},
           );
   }
 
@@ -1148,11 +1158,12 @@ TweetStatus createTimelineChains(
   String tweetIndicator,
   List<String> pinnedTweets,
   bool showPinnedTweet,
-  int Function() getTweetsCounter,
-  void Function() increaseTweetCounter,
 ) {
-  var instructions = List.from(
-    result["data"]?["home"]?["home_timeline_urt"]?["instructions"] ?? const [],
+  var instructions = _timelineInstructions(
+    _field(
+      _field(_field(result["data"], "home"), "home_timeline_urt"),
+      "instructions",
+    ),
   );
   var addEntriesInstructions = instructions.firstWhereOrNull(
     (e) => e['type'] == 'TimelineAddEntries',
@@ -1163,10 +1174,10 @@ TweetStatus createTimelineChains(
   var addPinnedTweetsInstructions = instructions.firstWhereOrNull(
     (e) => e['type'] == 'TimelinePinEntry',
   );
-  var addEntries = List.from(addEntriesInstructions['entries'] ?? const []);
-  var repEntries = List.from(
-    instructions.where((e) => e['type'] == 'TimelineReplaceEntry'),
-  );
+  var addEntries = _timelineList(addEntriesInstructions['entries']);
+  var repEntries = instructions
+      .where((e) => e['type'] == 'TimelineReplaceEntry')
+      .toList();
   List addPinnedEntries = List<dynamic>.empty(growable: true);
   if (addPinnedTweetsInstructions != null) {
     addPinnedEntries.add(addPinnedTweetsInstructions['entry']);
@@ -1187,16 +1198,6 @@ TweetStatus createTimelineChains(
   //If we want to show pinned tweets, add them before the others that we already have
   if (pinnedTweets.isNotEmpty & showPinnedTweet) {
     chains.insertAll(0, pinnedChains);
-  }
-  //To prevent infinte loading of tweets while filtering via regex , we have to count added tweets.
-  //(infinite loading originating in paged_silver_builder.dart at line 246)
-  //As soon as there is no tweet left that passes regex critera and we also reached maximum attemps
-  //to find them, than stop loading more.
-  if (chains.length < 5) {
-    increaseTweetCounter();
-    if (getTweetsCounter() > 5) {
-      cursorBottom = null;
-    }
   }
 
   return TweetStatus(

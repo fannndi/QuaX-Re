@@ -140,6 +140,9 @@ class DownloadQueueItem {
   }
 }
 
+/// What a new download request would duplicate in the queue.
+enum DownloadDuplicate { none, active, failed, finished }
+
 /// The process-wide downloads store: live queue plus persisted history. Fed by
 /// the streamed download runtime, saved to a JSON ledger in the app's support
 /// directory so reopening the app keeps the queue and the failures.
@@ -366,6 +369,42 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   DownloadQueueItem? itemFor(String fileName) {
     final index = _indexOf(fileName);
     return index < 0 ? null : state[index];
+  }
+
+  /// The live entry for a media [url], or null. X serves each rendition from
+  /// its own URL but often keeps the same basename across them, and the same
+  /// clip can be requested under a different display name, so a duplicate
+  /// check cannot rely on the file name alone.
+  DownloadQueueItem? itemForUrl(String url) {
+    if (url.isEmpty) return null;
+    for (final item in state) {
+      if (item.url == url) return item;
+    }
+    return null;
+  }
+
+  /// What a request for [url] saved as [fileName] would duplicate:
+  /// - active: a transfer with the same URL or file name waits, runs or is paused,
+  /// - failed: the same URL failed and can resume from its partial bytes,
+  /// - finished: the same URL is already saved.
+  ///
+  /// A matching name with a different URL is not a duplicate: the old row is
+  /// history (or a stale failure) and the new request replaces it.
+  DownloadDuplicate duplicateOf({required String fileName, required String url}) {
+    final existing = itemForUrl(url) ?? itemFor(fileName);
+    if (existing == null) return DownloadDuplicate.none;
+    final sameUrl = existing.url == url;
+    return switch (existing.status) {
+      DownloadStatus.queued ||
+      DownloadStatus.running ||
+      DownloadStatus.paused => DownloadDuplicate.active,
+      DownloadStatus.error => sameUrl
+          ? DownloadDuplicate.failed
+          : DownloadDuplicate.none,
+      DownloadStatus.done => sameUrl
+          ? DownloadDuplicate.finished
+          : DownloadDuplicate.none,
+    };
   }
 
   /// True while the entry waits, runs or is held — re-requesting a download

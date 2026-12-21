@@ -1,6 +1,7 @@
 import 'package:dart_twitter_api/twitter_api.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/ui/errors.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:path/path.dart' as path;
@@ -19,6 +20,7 @@ void showMediaActionsSheet(BuildContext context, Media item, String? username) {
     return;
   }
   final fileName = '$username-${path.basename(mediaUrl.path)}';
+  final isVideoLike = item.type == 'video' || item.type == 'animated_gif';
 
   showModalBottomSheet(
     context: context,
@@ -31,12 +33,16 @@ void showMediaActionsSheet(BuildContext context, Media item, String? username) {
             title: Text(L10n.of(sheetContext).download),
             onTap: () {
               Navigator.pop(sheetContext);
-              downloadUriToPickedFile(
-                context,
-                mediaUrl,
-                fileName,
-                prefs: PrefService.of(context),
-              );
+              if (isVideoLike) {
+                _downloadVideo(context, item, fileName, mediaUrl);
+              } else {
+                downloadUriToPickedFile(
+                  context,
+                  mediaUrl,
+                  fileName,
+                  prefs: PrefService.of(context, listen: false),
+                );
+              }
             },
           ),
           ListTile(
@@ -50,6 +56,30 @@ void showMediaActionsSheet(BuildContext context, Media item, String? username) {
         ],
       ),
     ),
+  );
+}
+
+/// Video and GIF downloads ask for a file name and a rendition first: X ships
+/// several MP4 qualities per clip, and the highest one is not always what the
+/// reader wants to spend data on.
+Future<void> _downloadVideo(
+  BuildContext context,
+  Media item,
+  String fileName,
+  Uri fallback,
+) async {
+  final choice = await showVideoDownloadSheet(
+    context,
+    defaultFileName: fileName,
+    qualities: downloadOptionsForMedia(item),
+    fallbackUrl: fallback.toString(),
+  );
+  if (choice == null || !context.mounted) return;
+  await downloadUriToPickedFile(
+    context,
+    Uri.parse(choice.url),
+    choice.fileName,
+    prefs: PrefService.of(context, listen: false),
   );
 }
 

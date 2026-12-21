@@ -3,7 +3,6 @@ import 'package:pref/pref.dart';
 import 'package:quax/client/account_tile.dart';
 import 'package:quax/client/accounts.dart';
 import 'package:quax/client/client.dart';
-import 'package:quax/client/client_regular_account.dart';
 import 'package:quax/client/login_webview.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/database/entities.dart';
@@ -93,7 +92,6 @@ class _SettingsAccountFragment extends State<SettingsAccountFragment> {
 
   @override
   Widget build(BuildContext context) {
-    var model = XRegularAccount();
     return Scaffold(
       appBar: AppBar(
         title: Text(L10n.current.account),
@@ -185,7 +183,7 @@ class _SettingsAccountFragment extends State<SettingsAccountFragment> {
                             false;
                       },
                       onDismissed: (DismissDirection direction) async {
-                        await model.deleteAccount(account.id);
+                        await deleteAccountAndLocalLikes(account.id);
                         if (context.mounted) {
                           await PrefService.of(
                             context,

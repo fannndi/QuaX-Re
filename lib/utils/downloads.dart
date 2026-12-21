@@ -3,10 +3,10 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
-
 import 'package:quax/constants.dart';
 import 'package:quax/downloads/download_paths.dart';
 import 'package:quax/downloads/downloads_model.dart';
+import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/downloads/saved_media.dart';
 import 'package:quax/downloads/video_cache.dart';
 import 'package:quax/downloads/atomic_copy.dart';
@@ -238,24 +238,216 @@ bool _isVideo(String fileName) => fileName.contains(
   ),
 );
 
+/// Remote sizes already probed this run, keyed by URL: reopening the download
+/// sheet for the same rendition must not send another HEAD request.
+final Map<String, int> _knownRemoteSizes = {};
+
+/// The remote object's size: a HEAD first, then a one-byte Range GET for CDNs
+/// that refuse HEAD. Null when neither answers, so callers can fall back to
+/// the bitrate estimate.
+Future<int?> fetchRemoteSize(String url) async {
+  final known = _knownRemoteSizes[url];
+  if (known != null) return known;
+
+  final client = http.Client();
+  try {
+    try {
+      final head = await client
+          .head(Uri.parse(url))
+          .timeout(const Duration(seconds: 5));
+      final length = head.contentLength;
+      if (head.statusCode == 200 && length != null && length > 0) {
+        return _knownRemoteSizes[url] = length;
+      }
+    } catch (_) {
+      // HEAD is unsupported by some edges; the ranged GET below is the fallback.
+    }
+
+    final request = http.Request('GET', Uri.parse(url))
+      ..headers['range'] = 'bytes=0-0';
+    final response = await client
+        .send(request)
+        .timeout(const Duration(seconds: 5));
+    final total =
+        _totalFromContentRange(response.headers['content-range']) ??
+        (response.statusCode == 200 ? response.contentLength : null);
+    if (total != null && total > 0) return _knownRemoteSizes[url] = total;
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
+int? _totalFromContentRange(String? value) {
+  if (value == null) return null;
+  final match = RegExp(r'/(\d+)\s*$').firstMatch(value);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
 /// Queues [uri] into the one-at-a-time download queue and, when its turn comes,
 /// saves the file into the hidden library (or through the system dialog before
-/// the library exists) and offers a share sheet. A transfer that is already
-/// active for the same file is left alone instead of being re-queued twice.
+/// the library exists) and offers a share sheet.
+///
+/// A request for media that already exists is answered instead of duplicated:
+/// an active transfer is left alone, a failed one is requeued with its partial
+/// bytes, and a finished one offers to open the saved file or download it
+/// again. [force] skips those checks (the "Download again" action).
 Future<void> downloadUriToPickedFile(
   BuildContext context,
   Uri uri,
   String fileName, {
   required BasePrefService prefs,
+  bool force = false,
 }) async {
   final name = _sanitized(fileName);
+  final url = uri.toString();
   final queue = DownloadsModel();
-  if (queue.isActive(name)) return;
 
-  queue.register(name, uri.toString(), _isVideo(name));
+  if (!force) {
+    final duplicate = queue.duplicateOf(fileName: name, url: url);
+    if (duplicate == DownloadDuplicate.active) {
+      _showAlreadyQueued(context);
+      return;
+    }
+
+    final existing = queue.itemForUrl(url) ?? queue.itemFor(name);
+    if (existing != null && duplicate == DownloadDuplicate.failed) {
+      // Requeue instead of replacing: a fresh row would orphan the partial
+      // file and its If-Range validator, restarting the transfer at zero.
+      queue.requeue(existing.fileName, attemptId: existing.attemptId);
+      _workerPrefs = prefs;
+      _workerContexts[existing.attemptId] = context;
+      _kickWorker();
+      return;
+    }
+    if (existing != null && duplicate == DownloadDuplicate.finished) {
+      final saved = await _savedCopyFor(existing);
+      if (saved != null) {
+        if (context.mounted) {
+          await _showAlreadySaved(context, saved, prefs, uri, name);
+        }
+        return;
+      }
+    }
+
+    // The queue keeps a bounded history; the library ledger remembers every
+    // finished URL for as long as its file exists.
+    final libraryCopy = await LibraryModel(prefs).localPathFor(url);
+    if (libraryCopy != null) {
+      if (context.mounted) {
+        await _showAlreadySaved(
+          context,
+          (path: libraryCopy, uri: null),
+          prefs,
+          uri,
+          name,
+        );
+      }
+      return;
+    }
+  }
+
+  queue.register(name, url, _isVideo(name));
   _workerPrefs = prefs;
   _workerContexts[queue.itemFor(name)!.attemptId] = context;
   _kickWorker();
+}
+
+/// Where an already-downloaded copy lives: a filesystem path or a SAF URI.
+typedef _ExistingDownload = ({String? path, String? uri});
+
+Future<_ExistingDownload?> _savedCopyFor(DownloadQueueItem item) async {
+  final uri = item.savedUri;
+  if (uri != null && uri.isNotEmpty) return (path: null, uri: uri);
+
+  final path = item.savedPath;
+  if (path == null || path.isEmpty) return null;
+  if (path.startsWith('content://')) return (path: null, uri: path);
+  return await File(path).exists() ? (path: path, uri: null) : null;
+}
+
+void _showAlreadyQueued(BuildContext context) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(L10n.of(context).download_already_queued)),
+  );
+}
+
+enum _SavedAction { open, downloadAgain }
+
+Future<void> _showAlreadySaved(
+  BuildContext context,
+  _ExistingDownload saved,
+  BasePrefService prefs,
+  Uri uri,
+  String fileName,
+) async {
+  final action = await showModalBottomSheet<_SavedAction>(
+    context: context,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text(L10n.of(sheetContext).download_already_saved),
+            subtitle: Text(
+              fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.open_in_new),
+            title: Text(L10n.of(sheetContext).open),
+            onTap: () => Navigator.pop(sheetContext, _SavedAction.open),
+          ),
+          ListTile(
+            leading: const Icon(Icons.download),
+            title: Text(L10n.of(sheetContext).download_again),
+            onTap: () => Navigator.pop(sheetContext, _SavedAction.downloadAgain),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (!context.mounted) return;
+
+  switch (action) {
+    case _SavedAction.open:
+      await _openSaved(context, saved, prefs);
+    case _SavedAction.downloadAgain:
+      await downloadUriToPickedFile(
+        context,
+        uri,
+        fileName,
+        prefs: prefs,
+        force: true,
+      );
+    case null:
+      break;
+  }
+}
+
+Future<void> _openSaved(
+  BuildContext context,
+  _ExistingDownload saved,
+  BasePrefService prefs,
+) async {
+  final library = LibraryModel(prefs);
+  final uri = saved.uri;
+  final path = saved.path;
+  final ok = uri != null
+      ? await library.openSavedMedia(uri: uri)
+      : path != null && await library.openExternally(path);
+  if (!ok && context.mounted) {
+    showSnackBar(
+      context,
+      icon: '🙊',
+      message: L10n.of(context).oops_something_went_wrong,
+    );
+  }
 }
 
 /// The actual transfer, run when the entry reaches the head of the queue.
@@ -406,21 +598,29 @@ Future<void> _runDownload(
 
 Future<bool> _waitForRetry(String attemptId, Duration delay) async {
   final queue = DownloadsModel();
+  bool held() {
+    final item = queue.itemForAttempt(attemptId);
+    return item == null ||
+        queue.isCancelled(item.fileName, attemptId: attemptId) ||
+        queue.isPaused(item.fileName, attemptId: attemptId);
+  }
+
   final until = DateTime.now().add(delay);
   while (DateTime.now().isBefore(until)) {
-    final item = queue.itemForAttempt(attemptId);
-    if (item == null ||
-        queue.isCancelled(item.fileName, attemptId: attemptId) ||
-        queue.isPaused(item.fileName, attemptId: attemptId)) {
-      return false;
-    }
+    if (held()) return false;
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
-  return queue.itemForAttempt(attemptId) != null &&
-      !queue.isPaused(
-        queue.itemForAttempt(attemptId)!.fileName,
-        attemptId: attemptId,
-      );
+  if (held()) return false;
+
+  // A dropped network would burn the remaining attempts on sockets that
+  // cannot connect. Wait for the next network (or a pause/cancel) first, so
+  // switching Wi-Fi to cellular resumes instead of exhausting the retries.
+  final network = NetworkMonitor();
+  if (network.online.value == false) {
+    final back = await network.waitUntilOnline(isCancelled: held);
+    if (!back || held()) return false;
+  }
+  return true;
 }
 
 /// True when an automatic retry can plausibly succeed. 4xx (except 408), a
@@ -796,6 +996,15 @@ Future<String?> _downloadToTemp(
     }
   }
   final httpClient = client ?? http.Client();
+  // A network switch kills the socket without a readable error right away.
+  // Closing the client turns it into a prompt, resumable failure instead of a
+  // 30 s idle timeout.
+  final network = NetworkMonitor();
+  void abortOnNetworkLoss() {
+    if (network.online.value == false) httpClient.close();
+  }
+
+  network.online.addListener(abortOnNetworkLoss);
   var keepTemp = false;
 
   if (queueManaged && id != null) {
@@ -1036,6 +1245,7 @@ Future<String?> _downloadToTemp(
     }
     return null;
   } finally {
+    network.online.removeListener(abortOnNetworkLoss);
     httpClient.close();
     // A share/auto-cache temp must never outlive a failed transfer.
     if (!queueManaged && !keepTemp) await _deleteTemp(tempPath);

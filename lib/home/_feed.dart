@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:pref/pref.dart';
 import 'package:provider/provider.dart';
@@ -36,6 +38,27 @@ FeedTab feedTabFromId(String? id) => FeedTab.values.firstWhere(
   orElse: () => FeedTab.foryou,
 );
 
+/// The two home feed controllers and the account-switch reset they share.
+class HomeFeeds {
+  final TweetFeedController forYou = TweetFeedController();
+  final TweetFeedController following = TweetFeedController(
+    mergeOnRefresh: true,
+  );
+
+  /// Switching the active account speaks for a different timeline: drop both
+  /// feeds instead of merging the new first page on top of the previous
+  /// login's posts.
+  void resetForAccountSwitch() {
+    forYou.reset();
+    following.reset();
+  }
+
+  void dispose() {
+    following.dispose();
+    forYou.dispose();
+  }
+}
+
 class FeedScreen extends StatefulWidget {
   final ScrollController scrollController;
 
@@ -47,10 +70,7 @@ class FeedScreen extends StatefulWidget {
 
 class _FeedScreenState extends State<FeedScreen>
     with SingleTickerProviderStateMixin {
-  final TweetFeedController _followingFeed = TweetFeedController(
-    mergeOnRefresh: true,
-  );
-  final TweetFeedController _foryouFeed = TweetFeedController();
+  final HomeFeeds _feeds = HomeFeeds();
   TabController? _tabController;
   FeedRefreshController? _refreshController;
 
@@ -67,9 +87,6 @@ class _FeedScreenState extends State<FeedScreen>
   @override
   void initState() {
     super.initState();
-    // Switching the active account speaks for a different timeline: drop both
-    // feeds instead of merging the new first page on top of the previous
-    // login's posts.
     accountsRevision.addListener(_onAccountsChanged);
     // Coming back to the Home tab after a while refreshes the active feed once,
     // keeping the return just as fresh as a resume.
@@ -77,6 +94,22 @@ class _FeedScreenState extends State<FeedScreen>
   }
 
   DateTime _lastAutoRefreshAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Refreshes the visible feed through the same RefreshIndicator path as the
+  /// app-bar button and pull-to-refresh, so a scrolled list holds new posts
+  /// behind the pill instead of being replaced in place.
+  void _refreshActiveFeed() {
+    final controller = _tabController;
+    if (controller == null) return;
+    final id = feedTabs[controller.index].id.name;
+    final refresh = _refreshController;
+    if (refresh == null) {
+      (controller.index == 0 ? _feeds.forYou : _feeds.following).softRefresh();
+      return;
+    }
+    refresh.activeFeedId = id;
+    unawaited(refresh.refresh());
+  }
 
   void _onHomeSelected() {
     if (DateTime.now().difference(_lastAutoRefreshAt) <
@@ -87,15 +120,14 @@ class _FeedScreenState extends State<FeedScreen>
 
     final controller = _tabController;
     if (controller == null) return;
-    final feed = controller.index == 0 ? _foryouFeed : _followingFeed;
+    final feed = controller.index == 0 ? _feeds.forYou : _feeds.following;
     if (feed.hasItems) {
-      feed.softRefresh();
+      _refreshActiveFeed();
     }
   }
 
   void _onAccountsChanged() {
-    _foryouFeed.reset();
-    _followingFeed.reset();
+    _feeds.resetForAccountSwitch();
 
     if (!mounted) return;
     // Recreating the feed widgets drops their local state too: the held-back
@@ -118,8 +150,7 @@ class _FeedScreenState extends State<FeedScreen>
     accountsRevision.removeListener(_onAccountsChanged);
     homeFeedSelected.removeListener(_onHomeSelected);
     _tabController?.dispose();
-    _followingFeed.dispose();
-    _foryouFeed.dispose();
+    _feeds.dispose();
     super.dispose();
   }
 
@@ -177,7 +208,7 @@ class _FeedScreenState extends State<FeedScreen>
                   tabController.indexIsChanging) {
                 return;
               }
-              (index == 0 ? _foryouFeed : _followingFeed).softRefresh();
+              _refreshActiveFeed();
             },
           ),
           actions: [
@@ -225,12 +256,12 @@ class _FeedScreenState extends State<FeedScreen>
           controller: tabController,
           children: [
             ForYouTweets(
-              _foryouFeed,
+              _feeds.forYou,
               key: ValueKey('foryou.$revision'),
               accountId: accountId,
             ),
             FollowingTweets(
-              _followingFeed,
+              _feeds.following,
               key: ValueKey('following.$revision'),
               accountId: accountId,
             ),

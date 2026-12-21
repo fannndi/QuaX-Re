@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pref/pref.dart';
 import 'package:quax/app/design_tokens.dart';
 import 'package:quax/app/theme.dart';
+import 'package:quax/catcher/exceptions.dart';
 import 'package:quax/client/accounts.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/tweet/tweet_context_scope.dart';
+import 'package:quax/ui/errors.dart';
 import 'package:quax/video_feed/video_feed_arguments.dart';
 import 'package:quax/video_feed/video_feed_controls.dart';
 import 'package:quax/video_feed/video_feed_item.dart';
@@ -150,12 +152,7 @@ class _VideoFeedScreenState extends State<_VideoFeedScreen> {
     if (items.isEmpty) {
       if (_feed.loading) return const ReelLoading();
       if (_feed.error != null) {
-        return ReelMessage(
-          icon: Icons.error_outline,
-          message: l10n.unable_to_load_the_tweets_for_the_feed,
-          actionLabel: l10n.retry,
-          onAction: _refresh,
-        );
+        return _buildError(context, _feed.error!, _refresh);
       }
       if (_feed.hasMore) {
         return ReelMessage(
@@ -197,12 +194,7 @@ class _VideoFeedScreenState extends State<_VideoFeedScreen> {
     final l10n = L10n.of(context);
     if (_feed.loading) return const ReelLoading();
     if (_feed.error != null) {
-      return ReelMessage(
-        icon: Icons.error_outline,
-        message: l10n.unable_to_load_the_tweets_for_the_feed,
-        actionLabel: l10n.retry,
-        onAction: _loadMore,
-      );
+      return _buildError(context, _feed.error!, _loadMore);
     }
     if (_feed.hasMore) {
       return ReelMessage(
@@ -217,6 +209,30 @@ class _VideoFeedScreenState extends State<_VideoFeedScreen> {
       message: l10n.video_feed_end,
       actionLabel: l10n.refresh,
       onAction: _refresh,
+    );
+  }
+
+  /// Rate limits and dead logins get the same actionable widgets as every
+  /// other screen; only unclassified failures fall back to the plain message.
+  Widget _buildError(
+    BuildContext context,
+    Object error,
+    Future<void> Function() onRetry,
+  ) {
+    if (error is NoAccountAvailableException) {
+      return NoAccountErrorWidget(onRetry: onRetry);
+    }
+    if (error is RateLimitedException) {
+      return RateLimitErrorWidget(onRetry: onRetry);
+    }
+    if (error is NoWorkingAccountException) {
+      return NoWorkingAccountErrorWidget(onRetry: onRetry);
+    }
+    return ReelMessage(
+      icon: Icons.error_outline,
+      message: L10n.of(context).unable_to_load_the_tweets_for_the_feed,
+      actionLabel: L10n.of(context).retry,
+      onAction: onRetry,
     );
   }
 

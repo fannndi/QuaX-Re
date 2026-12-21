@@ -1,4 +1,3 @@
-import 'package:quax/client/client.dart';
 import 'package:quax/profile/media_grid/media_grid_items/media_grid_item.dart';
 
 /// Keeps dedupe identities tied to one refresh generation. A refresh invalidates
@@ -27,12 +26,6 @@ class ProfilePageWindow<T> {
     return items.where((item) => _seen.add(_identity(item))).toList();
   }
 }
-
-/// Keeps the first occurrence of each chain across overlapping profile pages.
-List<TweetChain> uniqueTweetChains(
-  Iterable<TweetChain> chains,
-  Set<String> seenIds,
-) => chains.where((chain) => seenIds.add(chain.id)).toList();
 
 /// Keeps the first occurrence of each tweet/media pair across overlapping grids.
 List<MediaGridItem> uniqueMediaItems(

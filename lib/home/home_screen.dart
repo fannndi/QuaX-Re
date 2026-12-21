@@ -51,7 +51,10 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _HomeScreen(prefs: PrefService.of(context));
+    // Only the navigation-label toggle is watched (below, by key); listening
+    // to the whole PrefService here rebuilt the whole home tab on every pref
+    // write anywhere in the app.
+    return _HomeScreen(prefs: PrefService.of(context, listen: false));
   }
 }
 
@@ -124,12 +127,26 @@ class _ScaffoldWithBottomNavigationState
   late int _currentPage;
   final Map<int, ScrollController> _scrollControllers = {};
   final FeedRefreshController _feedRefreshController = FeedRefreshController();
+  bool _showLabels = false;
+
+  void _onShowLabelsChanged() {
+    if (!mounted) return;
+    setState(
+      () => _showLabels =
+          widget.prefs.get<bool>(optionShowNavigationLabels) ?? false,
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     _currentPage = widget.initialPage;
     _pageController = PageController(initialPage: widget.initialPage);
+    _showLabels = widget.prefs.get<bool>(optionShowNavigationLabels) ?? false;
+    widget.prefs.addKeyListener(
+      optionShowNavigationLabels,
+      _onShowLabelsChanged,
+    );
     for (int i = 0; i < widget.pages.length; i++) {
       _scrollControllers[i] = ScrollController();
     }
@@ -138,6 +155,18 @@ class _ScaffoldWithBottomNavigationState
   @override
   void didUpdateWidget(covariant ScaffoldWithBottomNavigation oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.prefs != widget.prefs) {
+      oldWidget.prefs.removeKeyListener(
+        optionShowNavigationLabels,
+        _onShowLabelsChanged,
+      );
+      widget.prefs.addKeyListener(
+        optionShowNavigationLabels,
+        _onShowLabelsChanged,
+      );
+      _showLabels =
+          widget.prefs.get<bool>(optionShowNavigationLabels) ?? false;
+    }
     if (widget.pages.length != oldWidget.pages.length) {
       // Dispose controllers that are no longer needed.
       _scrollControllers.keys
@@ -158,7 +187,7 @@ class _ScaffoldWithBottomNavigationState
 
   @override
   Widget build(BuildContext context) {
-    final showLabels = widget.prefs.get(optionShowNavigationLabels);
+    final showLabels = _showLabels;
     return Scaffold(
       body: Provider<FeedRefreshController>.value(
         value: _feedRefreshController,
@@ -232,6 +261,10 @@ class _ScaffoldWithBottomNavigationState
 
   @override
   void dispose() {
+    widget.prefs.removeKeyListener(
+      optionShowNavigationLabels,
+      _onShowLabelsChanged,
+    );
     _pageController.dispose();
     for (final controller in _scrollControllers.values) {
       controller.dispose();

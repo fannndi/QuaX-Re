@@ -6,6 +6,12 @@ import 'package:quax/constants.dart';
 class TwitterHeaders {
   static final log = Logger('TwitterHeaders');
 
+  // The client-hint version must be the UA's Chrome major version: a browser
+  // never reports sec-ch-ua 152 next to a Chrome/123 user agent, and X answers
+  // unusual fingerprints with 403s that each cost a header re-derivation.
+  static final String _chromeMajorVersion =
+      RegExp(r'Chrome/(\d+)').firstMatch(browserUserAgent)?.group(1) ?? '123';
+
   static final Map<String, String> _baseHeaders = {
     'accept': '*/*',
     'accept-language': 'en-US,en;q=0.9',
@@ -15,10 +21,10 @@ class TwitterHeaders {
     'pragma': 'no-cache',
     'priority': 'u=1, i',
     'referer': 'https://x.com/',
-    'sec-ch-ua': '"Chromium";v="152", "Not?A_Brand";v="24"',
+    'sec-ch-ua': '"Chromium";v="$_chromeMajorVersion", "Not?A_Brand";v="24"',
     'sec-ch-ua-mobile': '?1',
     'sec-ch-ua-platform': '"Android"',
-    'user-agent': userAgentHeader['user-agent']!,
+    'user-agent': browserUserAgent,
     'x-twitter-active-user': 'yes',
     'x-twitter-client-language': 'en',
   };
@@ -28,8 +34,10 @@ class TwitterHeaders {
   static DateTime? _deriveDisabledUntil;
 
   // initialize() fetches and parses x.com/home plus its signing chunks. The
-  // deadline is forwarded into every abortable HTTP request, not just the future.
-  static const _initTimeout = Duration(seconds: 15);
+  // deadline is forwarded into every abortable HTTP request, not just the
+  // future. 30 s: the hashed x-web build needs ~3 MB of chunk downloads, and a
+  // timeout here costs every header-mandatory endpoint a 5-minute back-off.
+  static const _initTimeout = Duration(seconds: 30);
 
   // X rotates the keys the transaction id is derived from with their deploys.
   // After a 404, the cached generator is dropped at most once per cooldown, so

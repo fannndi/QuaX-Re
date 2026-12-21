@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:quax/catcher/exceptions.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/video_feed/video_feed_item.dart';
 
@@ -54,16 +55,24 @@ class VideoFeedLoader {
     );
   }
 
+  /// A rotated query id or a rejected login will not heal between two swipes.
+  /// Network failures and rate limits do, so only those hard endpoint verdicts
+  /// are remembered; anything else retries the search on the next open.
+  static bool _isEndpointUnavailable(Object error) =>
+      error is HttpException &&
+          (error.statusCode == 404 || error.statusCode == 401) ||
+      error is NoWorkingAccountException;
+
   Future<TweetStatus> load(String? cursor) async {
     if (_usingHome || _searchUnavailable) return _home(cursor);
 
     TweetStatus result;
     try {
       result = await _search(cursor);
-    } catch (_) {
+    } catch (error) {
       // Do not strand the reader on a broken SearchTimeline; a home page may
       // still carry videos. Its cursor chain starts over when switching.
-      _searchUnavailable = true;
+      if (_isEndpointUnavailable(error)) _searchUnavailable = true;
       _usingHome = true;
       return _home(null);
     }

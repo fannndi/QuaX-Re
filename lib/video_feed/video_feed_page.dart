@@ -16,6 +16,7 @@ import 'package:quax/profile/profile.dart';
 import 'package:quax/status.dart';
 import 'package:quax/tweet/_video.dart';
 import 'package:quax/tweet/media_actions.dart';
+import 'package:quax/tweet/video_download_sheet.dart';
 import 'package:quax/ui/errors.dart';
 import 'package:quax/user.dart';
 import 'package:quax/utils/downloads.dart';
@@ -166,7 +167,19 @@ class _VideoFeedPageState extends State<VideoFeedPage> {
     final prefs = PrefService.of(context, listen: false);
     final fileName = '${widget.item.username}-${path.basename(uri.path)}';
     await _runWithPausedPlayback(() async {
-      await downloadUriToPickedFile(context, uri, fileName, prefs: prefs);
+      final choice = await showVideoDownloadSheet(
+        context,
+        defaultFileName: fileName,
+        qualities: downloadOptionsForMedia(widget.item.media),
+        fallbackUrl: uri.toString(),
+      );
+      if (choice == null || !mounted) return;
+      await downloadUriToPickedFile(
+        context,
+        Uri.parse(choice.url),
+        choice.fileName,
+        prefs: prefs,
+      );
     });
   }
 

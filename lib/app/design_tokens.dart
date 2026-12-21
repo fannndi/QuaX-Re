@@ -66,9 +66,8 @@ abstract final class AppMotion {
   static const Curve curve = Curves.easeOutCubic;
 }
 
-/// The monochrome surface ladder. The hue can come from [seed] (Graphite is a
-/// true neutral, Stone a slightly warm one), while the surfaces and text stay
-/// fixed so every screen has the same calm contrast.
+/// The monochrome surface ladder. The seed is Graphite, a true neutral, while
+/// the surfaces and text stay fixed so every screen has the same calm contrast.
 abstract final class AppPalette {
   static const Color graphiteSeed = Color(0xFF808080);
 

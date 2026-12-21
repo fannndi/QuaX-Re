@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/constants.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/profile/profile_model.dart';
 
@@ -49,15 +50,11 @@ List<Fixture> fixturesOf(String operation) {
       .toList();
 }
 
-int _counter = 0;
-
 TweetStatus profileTimeline(Fixture fixture) => createUnconversationedChains(
   fixture.body,
   'tweet',
   const [],
   true,
-  () => _counter,
-  () => _counter++,
 );
 
 /// Every tweet in a timeline, threads flattened.
@@ -89,6 +86,31 @@ void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await L10n.load(const Locale('en'));
+  });
+
+  group('fixture folders', () {
+    test('Should only keep fixture folders for registered GraphQL operations', () {
+      final folders = Directory('test/fixtures')
+          .listSync()
+          .whereType<Directory>()
+          .map((dir) => dir.uri.pathSegments.where((s) => s.isNotEmpty).last)
+          .toList()
+        ..sort();
+
+      // UserTweets is the old profile-timeline operation whose queryId now
+      // 404s; its fixture stays as a parser-shape sample only.
+      const legacyParserFixtures = {'UserTweets'};
+      expect(folders, isNotEmpty,
+          reason: 'The recorded-shape suite runs from these folders');
+      expect(
+        folders.where(
+          (folder) => !graphQlEndpoints.containsKey(folder),
+        ),
+        everyElement(isIn(legacyParserFixtures)),
+        reason: 'A fixture folder with no endpoint in graphQlEndpoints can never be '
+            'probed or kept fresh when X rotates the queryId',
+      );
+    });
   });
 
   group('UserByScreenName', () {
@@ -230,7 +252,6 @@ void main() {
   group('HomeTimeline', () {
     for (final fixture in fixturesOf('HomeTimeline')) {
       test(fixture.scenario, () {
-        int counter = 0;
         // HomeLatestTimeline (the Following feed) answers with the same body
         // shape, so this also covers the parsing side of that timeline.
         final status = createTimelineChains(
@@ -238,8 +259,6 @@ void main() {
           'tweet',
           const [],
           false,
-          () => counter,
-          () => counter++,
         );
         final tweets = allTweets(status);
         expect(

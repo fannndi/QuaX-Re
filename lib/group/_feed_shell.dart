@@ -59,21 +59,3 @@ class _GroupFeedShellState extends State<GroupFeedShell>
     );
   }
 }
-
-/// Builds the standard action-bar icons shared by group feeds: refresh, plus
-/// whatever [extra] the caller wants next to it.
-List<Widget> defaultGroupActions(
-  BuildContext context, {
-  VoidCallback? onRefresh,
-  List<Widget> extra = const [],
-}) {
-  return [
-    IconButton(
-      icon: const Icon(Icons.refresh),
-      onPressed:
-          onRefresh ??
-          () async => await context.read<FeedRefreshController>().refresh(),
-    ),
-    ...extra,
-  ];
-}

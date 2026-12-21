@@ -17,25 +17,53 @@ class TweetVideoMetadata {
 
   TweetVideoMetadata(this.aspectRatio, this.imageUrl, this.streamUrlsBuilder, {this.durationMillis});
 
-  static Future<TweetVideoUrls> Function() streamUrlsBuilderFromVariants(List<Variant> variants) {
+  static Future<TweetVideoUrls> Function() streamUrlsBuilderFromVariants(
+    List<Variant> variants, {
+    int? durationMillis,
+  }) {
     // Use the progressive MP4 variants (highest bitrate first), not X's HLS
     // master playlist (variants[0]): the MP4 list is what powers the in-player
     // quality picker. Fall back to variants[0] only when no MP4 exists (e.g.
     // live broadcasts), which the player handles over HLS natively.
-    var mp4Variants = variants
+    final qualities = mp4QualitiesFromVariants(
+      variants,
+      durationMillis: durationMillis,
+    );
+
+    final mp4Url = qualities.isNotEmpty ? qualities.first.url : null;
+    final streamUrl =
+        mp4Url ?? variants.firstWhereOrNull((e) => e.url != null)?.url ?? '';
+
+    return () async => TweetVideoUrls(streamUrl, mp4Url, qualities: qualities);
+  }
+
+  /// The progressive MP4 renditions of a clip, best first. Shared by playback
+  /// and download so both offer the same list.
+  static List<TweetVideoQuality> mp4QualitiesFromVariants(
+    List<Variant> variants, {
+    int? durationMillis,
+  }) {
+    final mp4Variants = variants
         .where((e) => e.bitrate != null)
         .where((e) => e.url != null)
         .where((e) => e.contentType == 'video/mp4')
         .sorted((a, b) => -(a.bitrate!.compareTo(b.bitrate!)))
         .toList();
+    final durationSeconds = durationMillis == null || durationMillis <= 0
+        ? null
+        : durationMillis / 1000;
 
-    var qualities =
-        mp4Variants.map((e) => TweetVideoQuality(e.url!, _qualityLabel(e.url!, e.bitrate))).toList();
-
-    var mp4Url = qualities.isNotEmpty ? qualities.first.url : null;
-    var streamUrl = mp4Url ?? variants.firstWhereOrNull((e) => e.url != null)?.url ?? '';
-
-    return () async => TweetVideoUrls(streamUrl, mp4Url, qualities: qualities);
+    return [
+      for (final variant in mp4Variants)
+        TweetVideoQuality(
+          variant.url!,
+          _qualityLabel(variant.url!, variant.bitrate),
+          bitrate: variant.bitrate,
+          estimatedBytes: durationSeconds == null
+              ? null
+              : (variant.bitrate! * durationSeconds / 8).round(),
+        ),
+    ];
   }
 
   // Resolution tag from X's MP4 URL path (`.../1280x720/...`), else the bitrate.
@@ -64,8 +92,15 @@ class TweetVideoMetadata {
     var variants = media.videoInfo?.variants ?? [];
     var imageUrl = media.mediaUrlHttps!;
 
-    return TweetVideoMetadata(aspectRatio, imageUrl, streamUrlsBuilderFromVariants(variants),
-        durationMillis: media.videoInfo?.durationMillis);
+    return TweetVideoMetadata(
+      aspectRatio,
+      imageUrl,
+      streamUrlsBuilderFromVariants(
+        variants,
+        durationMillis: media.videoInfo?.durationMillis,
+      ),
+      durationMillis: media.videoInfo?.durationMillis,
+    );
   }
 }
 /// X-style duration label for a video: `0:42`, `4:05`, `1:02:09`. Empty when

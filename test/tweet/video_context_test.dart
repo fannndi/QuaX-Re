@@ -49,5 +49,23 @@ void main() {
               'Flipping on it would make every video unmute itself when the player re-reports its '
               'volume');
     });
+
+    test('Should notify listeners when a reported volume flips mute', () {
+      final state = VideoContextState(false);
+      var notifications = 0;
+      state.addListener(() => notifications++);
+
+      state.setIsMuted(0.0);
+      state.setIsMuted(0.0);
+
+      expect(state.isMuted, isTrue, reason: 'Zero volume mutes the scope');
+      expect(
+        notifications,
+        1,
+        reason:
+            'The mute icon and every other mounted video only update through the notifier, '
+            'so a flip from the player event must notify exactly once',
+      );
+    });
   });
 }

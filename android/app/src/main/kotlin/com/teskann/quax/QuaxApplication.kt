@@ -8,6 +8,9 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -94,6 +97,74 @@ class QuaxApplication : android.app.Application() {
             if (downloadServiceReady) {
                 downloadServiceReady = false
                 notifyDart("onDownloadServiceFailed")
+            }
+        }
+
+        // Network switches are exactly when a download socket dies, and Android
+        // only reports them through a callback: without it a transfer waits for
+        // its 30 s idle timeout before it can resume on the new network.
+        private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+        private fun emitToDart(method: String, args: Any?) {
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    channel?.invokeMethod(method, args)
+                } catch (_: Exception) {
+                    // The engine can be detached; the retry timeout is the fallback.
+                }
+            }
+        }
+
+        private fun startNetworkWatch() {
+            if (networkCallback != null) return
+            val manager = instance.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            fun metered(): Boolean = try {
+                manager.isActiveNetworkMetered
+            } catch (_: Exception) {
+                false
+            }
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    emitToDart("onNetworkAvailable", metered())
+                }
+
+                override fun onLost(network: Network) {
+                    // Another network may already have replaced the lost one.
+                    emitToDart(
+                        "onNetworkLost",
+                        mapOf("online" to (manager.activeNetwork != null), "metered" to metered())
+                    )
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    emitToDart("onNetworkMetered", metered())
+                }
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    manager.registerDefaultNetworkCallback(callback)
+                } else {
+                    manager.registerNetworkCallback(
+                        NetworkRequest.Builder()
+                            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .build(),
+                        callback
+                    )
+                }
+                networkCallback = callback
+            } catch (_: Exception) {
+                // No callback: the queue still retries after its timeout.
+            }
+        }
+
+        private fun stopNetworkWatch() {
+            val callback = networkCallback ?: return
+            networkCallback = null
+            try {
+                (instance.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+                // Already unregistered with the process.
             }
         }
 
@@ -491,6 +562,12 @@ class QuaxApplication : android.app.Application() {
             } catch (e: Exception) {
                 result.success(false)
             }
+        } else if (call.method == "watchNetwork") {
+            startNetworkWatch()
+            result.success(true)
+        } else if (call.method == "unwatchNetwork") {
+            stopNetworkWatch()
+            result.success(true)
         } else if (call.method == "isSameStorageVolume") {
             val first = call.argument<String>("path1")
             val second = call.argument<String>("path2")

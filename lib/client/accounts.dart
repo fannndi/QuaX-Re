@@ -80,7 +80,22 @@ Future<List<Account>> _readAccounts({bool decryptHeaders = true}) async {
     final raw = row['auth_header'];
     var header = raw;
     if (raw is String) {
-      header = await _sessionCrypto.decryptStored(raw);
+      try {
+        header = await _sessionCrypto.decryptStored(raw);
+      } on Object {
+        // One row that cannot be decrypted (the Keystore key is lost after a
+        // backup restore) must not take every other login down with it: keep
+        // the row headerless and flag it as a rejected session so the account
+        // sheet offers a re-login instead of the whole read failing.
+        accounts.add(
+          Account.fromMap({
+            ...row,
+            'auth_header': null,
+            columnLastAuthErrorAt: DateTime.now().toIso8601String(),
+          }),
+        );
+        continue;
+      }
       if (!SessionCrypto.isEncrypted(raw)) {
         legacyRows.add((id: row['id'] as String, plaintext: raw));
       }
@@ -120,7 +135,8 @@ Future<List<Account>> _readAccounts({bool decryptHeaders = true}) async {
   return accounts;
 }
 
-Future<List<Account>> getAccounts() => _readAccounts();
+Future<List<Account>> getAccounts({bool decryptHeaders = true}) =>
+    _readAccounts(decryptHeaders: decryptHeaders);
 
 /// The account the app prefers for every request, or null when none is set
 /// (the health-aware selector then decides alone).
@@ -463,6 +479,10 @@ Future<void> deleteAccountAndLocalLikes(String id) => _serialized(() async {
 
 /// Increment the consecutive-404 counter, flagging the account as not found only
 /// once it has thrown [notFoundThreshold] 404s in a row.
+/// Records a 404 strike for this account. Kept for callers of older persisted
+/// health state; the transport no longer calls it because a 404 is answered by
+/// a rotated query id or a missing resource just as readily as by a dead login.
+/// Health after 404s is now only surfaced through [recordAuthFailure].
 Future<void> recordNotFound(String id) async {
   var database = await Repository.writable();
   await database.rawUpdate(

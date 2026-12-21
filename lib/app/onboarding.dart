@@ -112,12 +112,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   Future<void> _findExistingLibraries() async {
     if (_searchingExisting) return;
     _searchingExisting = true;
-    final found = await _library.findExistingLibraries();
-    if (!mounted) return;
-    setState(() {
-      _existing = found;
+    try {
+      final found = await _library.findExistingLibraries();
+      if (!mounted) return;
+      setState(() => _existing = found);
+    } finally {
       _searchingExisting = false;
-    });
+    }
   }
 
   Future<(bool, String?)> _withLibraryError(
@@ -134,11 +135,16 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   Future<void> _useExisting(ExistingLibrary candidate) async {
     setState(() => _busy = true);
-    final (ok, errorMessage) = await _withLibraryError(
-      (error) => _library.adoptExistingLibrary(candidate.path, error: error),
-    );
+    late final (bool, String?) result;
+    try {
+      result = await _withLibraryError(
+        (error) => _library.adoptExistingLibrary(candidate.path, error: error),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    final (ok, errorMessage) = result;
     if (!mounted) return;
-    setState(() => _busy = false);
 
     if (!ok) {
       if (errorMessage == 'storage_permission_needed') {
@@ -146,14 +152,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         if (mounted) {
           showSnackBar(
             context,
-            icon: '??',
+            icon: '🔒',
             message: L10n.of(context).library_storage_permission_needed,
           );
         }
       } else {
         showSnackBar(
           context,
-          icon: '??',
+          icon: '⚠️',
           message: L10n.of(context).library_existing_failed,
         );
       }
@@ -194,11 +200,16 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   Future<void> _pickFolder() async {
     setState(() => _busy = true);
-    final (ok, errorMessage) = await _withLibraryError(
-      (error) => _library.setupLibrary(error: error),
-    );
+    late final (bool, String?) result;
+    try {
+      result = await _withLibraryError(
+        (error) => _library.setupLibrary(error: error),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    final (ok, errorMessage) = result;
     if (!mounted) return;
-    setState(() => _busy = false);
 
     if (ok) {
       setState(() {
@@ -258,8 +269,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
     if (import != true || !mounted) return;
     setState(() => _busy = true);
-    await _library.importFromDirectory(sourcePath);
-    if (mounted) setState(() => _busy = false);
+    try {
+      await _library.importFromDirectory(sourcePath);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _toggleGalleryVisible(bool value) async {
@@ -365,11 +379,16 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     if (volume == null) return;
 
     setState(() => _busy = true);
-    final (ok, errorMessage) = await _withLibraryError(
-      (error) => _library.setupHiddenLibrary(volume, error: error),
-    );
+    late final (bool, String?) result;
+    try {
+      result = await _withLibraryError(
+        (error) => _library.setupHiddenLibrary(volume, error: error),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    final (ok, errorMessage) = result;
     if (!mounted) return;
-    setState(() => _busy = false);
 
     if (ok) {
       setState(() {

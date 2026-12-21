@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/downloads/connectivity_watcher.dart';
 import 'package:quax/downloads/downloads_model.dart';
+import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/generated/l10n.dart';
 
 class DownloadServiceUnavailableException implements Exception {
@@ -99,6 +100,7 @@ class DownloadNotifications {
     } catch (_) {
       // Notification permission is a nicety; transfers run regardless.
     }
+    unawaited(NetworkMonitor().ensure());
   }
 
   static Future<void> _onNativeCall(MethodCall call) async {
@@ -115,6 +117,21 @@ class DownloadNotifications {
         )) {
           queue.pause(item.fileName, attemptId: item.attemptId);
         }
+        return;
+      case 'onNetworkAvailable':
+        NetworkMonitor().handleAvailable(
+          metered: call.arguments as bool?,
+        );
+        return;
+      case 'onNetworkLost':
+        final args = call.arguments as Map?;
+        NetworkMonitor().handleLost(
+          online: args?['online'] as bool? ?? true,
+          metered: args?['metered'] as bool?,
+        );
+        return;
+      case 'onNetworkMetered':
+        NetworkMonitor().handleMetered(metered: call.arguments as bool?);
         return;
       default:
         await _onAction(call);

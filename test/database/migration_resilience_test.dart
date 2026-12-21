@@ -73,7 +73,7 @@ void main() {
       final version = await db.getVersion();
       await db.close();
 
-      expect(version, 33);
+      expect(version, 34);
       expect(
         accounts,
         hasLength(2),

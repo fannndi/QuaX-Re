@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:pref/pref.dart';
 import 'package:quax/downloads/downloads_model.dart';
+import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/utils/downloads.dart';
 import 'package:quax/utils/network_status.dart';
 
@@ -28,6 +29,7 @@ class ConnectivityWatcher with WidgetsBindingObserver {
   bool _probing = false;
   bool _observing = false;
   bool _foreground = true;
+  bool _networkListenerAttached = false;
 
   @visibleForTesting
   static bool? debugForeground;
@@ -47,9 +49,26 @@ class ConnectivityWatcher with WidgetsBindingObserver {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     }
+    if (!_networkListenerAttached) {
+      // The native callback reports Wi-Fi/cellular switches right away; the
+      // DNS probe below stays as the fallback for devices without it.
+      _networkListenerAttached = true;
+      NetworkMonitor().revision.addListener(_onNetworkChanged);
+    }
     if (DownloadsModel().state.any(_isCandidate)) {
       scheduleCheck();
     }
+  }
+
+  /// A fresh network is a fresh chance: retry counters from the previous
+  /// network must not make the queue give up, and the probe must not wait for
+  /// its next tick before resuming.
+  void _onNetworkChanged() {
+    if (NetworkMonitor().online.value != true) return;
+    _autoResumes.clear();
+    if (!isForeground || !DownloadsModel().state.any(_isCandidate)) return;
+    scheduleCheck();
+    unawaited(_probe());
   }
 
   @override
@@ -137,6 +156,10 @@ class ConnectivityWatcher with WidgetsBindingObserver {
     if (_observing) {
       WidgetsBinding.instance.removeObserver(this);
       _observing = false;
+    }
+    if (_networkListenerAttached) {
+      NetworkMonitor().revision.removeListener(_onNetworkChanged);
+      _networkListenerAttached = false;
     }
     _autoResumes.clear();
     _prefs = null;
