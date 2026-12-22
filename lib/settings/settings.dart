@@ -14,6 +14,7 @@ import 'package:quax/downloads/video_cache.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/library/library_model.dart';
 import 'package:quax/library/library_storage_sheet.dart';
+import 'package:quax/settings/endpoint_check.dart';
 import 'package:quax/utils/crash_log.dart';
 import 'package:quax/utils/storage_report.dart';
 import 'package:quax/utils/timeline_cache.dart';
@@ -364,6 +365,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: Text(L10n.of(context).crash_log),
                 subtitle: Text(L10n.of(context).crash_log_description),
                 onTap: () => _showCrashLog(context),
+              ),
+              ListTile(
+                leading: const Icon(Icons.route_outlined),
+                title: Text(L10n.of(context).endpoint_checks),
+                subtitle: Text(L10n.of(context).endpoint_checks_description),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const EndpointCheckScreen(),
+                  ),
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.copyright_outlined),

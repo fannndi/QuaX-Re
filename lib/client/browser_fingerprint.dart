@@ -9,7 +9,7 @@
 /// This file must stay pure Dart (no Flutter imports): the transaction-id
 /// walk is also run by `tool/check_indices.dart` outside Flutter.
 const String browserUserAgent =
-    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36';
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36';
 
 final Map<String, String> userAgentHeader = {
   'user-agent': browserUserAgent,

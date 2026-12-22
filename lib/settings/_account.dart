@@ -24,6 +24,7 @@ class SettingsAccountFragment extends StatefulWidget {
 class _SettingsAccountFragment extends State<SettingsAccountFragment> {
   late Future<List<Account>> _accountsFuture;
   bool _openingLikes = false;
+  final Set<String> _checking = {};
 
   @override
   void initState() {
@@ -57,6 +58,36 @@ class _SettingsAccountFragment extends State<SettingsAccountFragment> {
       routeProfile,
       arguments: ProfileScreenArguments.fromScreenName(screenName, 0),
     );
+  }
+
+  /// One authenticated read as this very account, so a dead session, a rotated
+  /// queryId and a rate limit are reported as what they are instead of all
+  /// looking like "account broken".
+  Future<void> _check(Account account) async {
+    if (_checking.contains(account.id)) return;
+    setState(() => _checking.add(account.id));
+    final result = await Twitter.checkAccount(account);
+    if (!mounted) return;
+    setState(() => _checking.remove(account.id));
+    _reloadAccounts();
+    final l10n = L10n.of(context);
+    final (icon, message) = switch (result.status) {
+      AccountCheckStatus.ok => ('✅', l10n.account_check_ok),
+      AccountCheckStatus.sessionExpired => (
+        '🔒',
+        l10n.account_check_session_expired,
+      ),
+      AccountCheckStatus.endpointMoved => (
+        '🧭',
+        l10n.account_check_endpoint_moved,
+      ),
+      AccountCheckStatus.rateLimited => ('⏳', l10n.account_check_rate_limited),
+      AccountCheckStatus.blocked => ('🚫', l10n.account_check_blocked),
+      AccountCheckStatus.network => ('📡', l10n.account_check_network),
+      AccountCheckStatus.noHandle => ('❓', l10n.account_check_no_handle),
+      AccountCheckStatus.unknown => ('❓', l10n.account_check_unknown),
+    };
+    showSnackBar(context, icon: icon, message: message);
   }
 
   /// Opens the X likes timeline of the active account (private data: X answers
@@ -200,9 +231,31 @@ class _SettingsAccountFragment extends State<SettingsAccountFragment> {
                               ? null
                               : () => _activate(account),
                           onRelogin: _relogin,
-                          trailing: IconButton(
-                            icon: const Icon(Icons.person_outline),
-                            onPressed: () => _openProfile(account),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: _checking.contains(account.id)
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.health_and_safety_outlined,
+                                      ),
+                                tooltip: L10n.of(context).account_check,
+                                onPressed: _checking.contains(account.id)
+                                    ? null
+                                    : () => _check(account),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.person_outline),
+                                onPressed: () => _openProfile(account),
+                              ),
+                            ],
                           ),
                         ),
                       ),

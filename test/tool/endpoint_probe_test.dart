@@ -12,8 +12,8 @@ import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quax/catcher/exceptions.dart';
-import 'package:quax/client/client.dart';
 import 'package:quax/client/accounts.dart';
+import 'package:quax/client/endpoint_probe.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/database/repository.dart';
 import 'package:quax/generated/l10n.dart';
@@ -22,171 +22,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 const _userId = '971742411851317248';
 const _tweetId = '2095912922601975848';
 
-class _ProbeResult {
-  const _ProbeResult(this.summary, this.itemCount);
-
-  final String summary;
-  final int itemCount;
-}
-
-class _ProbeCase {
-  const _ProbeCase(
-    this.run, {
-    this.guestCapable = false,
-    this.requireNonEmpty = true,
-  });
-
-  final Future<_ProbeResult> Function() run;
-  final bool guestCapable;
-  final bool requireNonEmpty;
-}
-
-final _probeCases = <String, _ProbeCase>{
-  'SearchTimeline': _ProbeCase(() async {
-    final result = await Twitter.searchTweets(
-      'quax',
-      product: 'Latest',
-      limit: 5,
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'HomeTimeline': _ProbeCase(() async {
-    final result = await Twitter.getTimelineTweets(
-      'ForYou',
-      'profile',
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'HomeLatestTimeline': _ProbeCase(() async {
-    final result = await Twitter.getHomeLatestTimeline(
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'UserByRestId': _ProbeCase(() async {
-    final profile = await Twitter.getProfileById(_userId);
-    return _ProbeResult('@${profile.user.screenName}', 1);
-  }),
-  'UserByScreenName': _ProbeCase(() async {
-    final profile = await Twitter.getProfileByScreenName('quax_tests');
-    return _ProbeResult('@${profile.user.screenName}', 1);
-  }, guestCapable: true),
-  'Following': _ProbeCase(() async {
-    final result = await Twitter.friendsList(_userId, 5);
-    return _ProbeResult(
-      '${result.users?.length ?? 0} user(s)',
-      result.users?.length ?? 0,
-    );
-  }),
-  'Followers': _ProbeCase(() async {
-    final result = await Twitter.followersList(_userId, 5);
-    return _ProbeResult(
-      '${result.users?.length ?? 0} user(s)',
-      result.users?.length ?? 0,
-    );
-  }),
-  'TweetDetail': _ProbeCase(() async {
-    final result = await Twitter.getTweet(_tweetId);
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'Likes': _ProbeCase(() async {
-    final result = await Twitter.getLikes(
-      _userId,
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }, requireNonEmpty: false),
-  'Bookmarks': _ProbeCase(() async {
-    final result = await Twitter.getBookmarks(
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }, requireNonEmpty: false),
-  'UserVideoTimeline': _ProbeCase(() async {
-    final result = await Twitter.getTweets(
-      _userId,
-      'media',
-      const [],
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'UserMedia': _ProbeCase(() async {
-    final result = await Twitter.getTweets(
-      _userId,
-      'photos',
-      const [],
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'UserRepliesTimeline': _ProbeCase(() async {
-    final result = await Twitter.getTweets(
-      _userId,
-      'profile',
-      const [],
-      count: 5,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-  'UserOriginalsTimeline': _ProbeCase(() async {
-    final result = await Twitter.getTweets(
-      _userId,
-      'profile',
-      const [],
-      count: 5,
-      includeReplies: false,
-      getTweetsCounter: () => 0,
-      incrementTweetsCounter: () {},
-    );
-    return _ProbeResult(
-      '${result.chains.length} chain(s)',
-      result.chains.length,
-    );
-  }),
-};
+final _probeCases = endpointProbeCases(
+  screenName: 'quax_tests',
+  userId: _userId,
+  tweetId: _tweetId,
+);
 
 void main() {
   sqfliteFfiInit();
@@ -225,7 +65,8 @@ void main() {
       expect(
         message,
         isNot(contains('HTTP 200 with a parse failure')),
-        reason: 'A rejected guest request is an HTTP failure, not a moved response shape',
+        reason:
+            'A rejected guest request is an HTTP failure, not a moved response shape',
       );
     },
   );

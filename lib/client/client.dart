@@ -213,6 +213,8 @@ class _QuackerTwitterClient extends TwitterClient {
     var transportAttempts = 0;
     var networkFailures = 0;
     var retriedTransactionId = false;
+    var retriedSession = false;
+    Map<String, String>? retryAuthHeader;
     Account? retryAccount;
     Object? lastNetworkError;
     StackTrace? lastNetworkStackTrace;
@@ -227,7 +229,8 @@ class _QuackerTwitterClient extends TwitterClient {
       if (account == null) break;
       tried.add(account.id);
 
-      final authHeader = await _decodeAuthHeader(account);
+      final authHeader = retryAuthHeader ?? await _decodeAuthHeader(account);
+      retryAuthHeader = null;
       if (authHeader == null) {
         // A corrupt or undecryptable row is not a network failure. Exclude it
         // without spending the retry budget or delaying the next healthy login.
@@ -258,6 +261,26 @@ class _QuackerTwitterClient extends TwitterClient {
 
       if (code < 200 || code >= 300 && kDebugMode) {
         debugPrint('QuaX fetch $code ${uri.path}');
+      }
+
+      // X rotates the session cookies (ct0 above all) in responses. Applying
+      // them here is what keeps a working login from turning into a 401; a
+      // rotated cookie on a 401 is retried once with the merged header instead
+      // of burning the account.
+      final rotated = rotatedSessionCookies(response.headers);
+      if (rotated.isNotEmpty) {
+        if (code == 401 && !retriedSession) {
+          final merged = await refreshAccountSession(account.id, rotated);
+          if (merged != null) {
+            retriedSession = true;
+            retryAuthHeader = merged;
+            tried.remove(account.id);
+            retryAccount = account;
+            continue;
+          }
+        } else {
+          unawaited(refreshAccountSession(account.id, rotated));
+        }
       }
 
       // A 403 means the transaction-id key is wrong, not that this account is
@@ -375,6 +398,26 @@ class _QuackerTwitterClient extends TwitterClient {
     }
   }
 
+  /// Sends one request as [account] without the health selector: an account
+  /// check must report on the login it was asked about, never on whichever
+  /// other account would answer.
+  static Future<http.Response> fetchAs(
+    Uri uri, {
+    required Account account,
+    Map<String, String>? headers,
+    String? body,
+  }) async {
+    final authHeader = await _decodeAuthHeader(account);
+    if (authHeader == null) throw NoWorkingAccountException();
+    return XRegularAccount().fetch(
+      uri,
+      headers: headers,
+      body: body,
+      log: log,
+      authHeader: authHeader,
+    );
+  }
+
   static void _bestEffortHealthWrite(Future<void> Function() write) {
     unawaited(
       Future<void>.sync(write)
@@ -395,6 +438,30 @@ class _QuackerTwitterClient extends TwitterClient {
     }
     return DateTime.now().add(rateLimitFallback);
   }
+}
+
+/// How one account's session answered a single cheap authenticated read.
+enum AccountCheckStatus {
+  ok,
+  sessionExpired,
+  endpointMoved,
+  rateLimited,
+  blocked,
+  noHandle,
+  network,
+  unknown,
+}
+
+class AccountCheckResult {
+  const AccountCheckResult(
+    this.status, {
+    this.statusCode,
+    this.elapsed = Duration.zero,
+  });
+
+  final AccountCheckStatus status;
+  final int? statusCode;
+  final Duration elapsed;
 }
 
 class Twitter {
@@ -526,6 +593,58 @@ class Twitter {
     "subscriptions_verification_info_verified_since_enabled": true,
     "verified_phone_label_enabled": false,
   };
+
+  /// One cheap authenticated read as [account] itself, classified so the UI
+  /// can tell a dead session from a rotated queryId or a rate limit. A 404 is
+  /// never presented as the account's fault, and a network failure is not an
+  /// auth verdict.
+  static Future<AccountCheckResult> checkAccount(Account account) async {
+    final handle = account.screenName;
+    if (handle == null || handle.isEmpty) {
+      return const AccountCheckResult(AccountCheckStatus.noHandle);
+    }
+    final uri = graphQlEndpoints['UserByScreenName']!.uri(
+      variables: {'screen_name': handle},
+      query: {'features': jsonEncode(_profileFeatures)},
+    );
+    final started = DateTime.now();
+    try {
+      final response = await _QuackerTwitterClient.fetchAs(
+        uri,
+        account: account,
+      );
+      final elapsed = DateTime.now().difference(started);
+      final code = response.statusCode;
+      if (code >= 200 && code < 300) {
+        await recordAccountSuccess(account.id);
+        return AccountCheckResult(
+          AccountCheckStatus.ok,
+          statusCode: code,
+          elapsed: elapsed,
+        );
+      }
+      if (code == 401) {
+        await recordAuthFailure(account.id);
+        return AccountCheckResult(
+          AccountCheckStatus.sessionExpired,
+          statusCode: code,
+          elapsed: elapsed,
+        );
+      }
+      final status = switch (code) {
+        404 => AccountCheckStatus.endpointMoved,
+        429 => AccountCheckStatus.rateLimited,
+        403 => AccountCheckStatus.blocked,
+        _ => AccountCheckStatus.unknown,
+      };
+      return AccountCheckResult(status, statusCode: code, elapsed: elapsed);
+    } on Object {
+      return AccountCheckResult(
+        AccountCheckStatus.network,
+        elapsed: DateTime.now().difference(started),
+      );
+    }
+  }
 
   static Future<Profile> getProfileById(String id) async {
     final endpoint = graphQlEndpoints['UserByRestId']!;

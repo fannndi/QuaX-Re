@@ -20,14 +20,33 @@ class TwitterHeaders {
     'content-type': 'application/json',
     'pragma': 'no-cache',
     'priority': 'u=1, i',
-    'referer': 'https://x.com/',
-    'sec-ch-ua': '"Chromium";v="$_chromeMajorVersion", "Not?A_Brand";v="24"',
+    'sec-ch-ua':
+        '"Chromium";v="$_chromeMajorVersion", "Google Chrome";v="$_chromeMajorVersion", "Not?A_Brand";v="24"',
     'sec-ch-ua-mobile': '?1',
     'sec-ch-ua-platform': '"Android"',
     'user-agent': browserUserAgent,
     'x-twitter-active-user': 'yes',
     'x-twitter-client-language': 'en',
   };
+
+  /// The page the web client would be on when it fires [uri], so the referer
+  /// matches the request instead of every call claiming the home root. Only
+  /// operations with an unambiguous page get one; the rest keep x.com.
+  @visibleForTesting
+  static String refererFor(Uri? uri) {
+    final segments = uri?.pathSegments;
+    final operation = segments == null || segments.isEmpty ? '' : segments.last;
+    switch (operation) {
+      case 'HomeTimeline':
+      case 'HomeLatestTimeline':
+        return 'https://x.com/home';
+      case 'SearchTimeline':
+        return 'https://x.com/search';
+      case 'Bookmarks':
+        return 'https://x.com/i/bookmarks';
+    }
+    return 'https://x.com/';
+  }
 
   static Future<ClientTransaction>? _initFuture;
   static DateTime? _initializedAt;
@@ -159,6 +178,7 @@ class TwitterHeaders {
     );
     return {
       ..._baseHeaders,
+      'referer': refererFor(uri),
       // The web client marks authenticated requests with this; omitting it is
       // one more way a port looks different from the real session.
       if (authHeader != null) 'x-twitter-auth-type': 'OAuth2Session',
