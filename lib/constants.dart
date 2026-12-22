@@ -63,6 +63,10 @@ const optionAutoCacheVideos = 'cache.videos';
 const optionAutoCacheWifiOnly = 'cache.wifiOnly';
 const optionVideoCacheLimitMb = 'cache.limitMb';
 
+// Manual downloads may wait for Wi-Fi: on a metered connection the queue
+// holds the transfer instead of spending the data plan.
+const optionDownloadWifiOnly = 'downloads.wifiOnly';
+
 const optionOpenLinksInEmbeddedBrowser = 'open_links_in_embedded_browser';
 
 const alwaysShowFullTweetContents = 'always_show_full_tweet_contents';

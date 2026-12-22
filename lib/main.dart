@@ -84,6 +84,7 @@ final Map<String, dynamic> _prefDefaults = {
   optionLibraryVisibleInGallery: false,
   optionAutoCacheVideos: false,
   optionAutoCacheWifiOnly: true,
+  optionDownloadWifiOnly: false,
   optionVideoCacheLimitMb: 1024,
   optionHomeDefaultFeedTab: feedTabs[0].id.name,
   optionImageQuality: 'medium',

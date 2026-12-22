@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pref/pref.dart';
+import 'package:quax/constants.dart';
 import 'package:quax/downloads/connectivity_watcher.dart';
 import 'package:quax/downloads/downloads_model.dart';
 import 'package:quax/downloads/network_monitor.dart';
@@ -31,6 +32,7 @@ void main() {
     ConnectivityWatcher.debugForeground = null;
     ConnectivityWatcher.debugReachable = null;
     ConnectivityWatcher.debugResume = null;
+    ConnectivityWatcher.debugKick = null;
   });
 
   test('Should not auto-resume while the app is backgrounded', () async {
@@ -144,4 +146,99 @@ void main() {
       ], reason: 'Foreground recovery still uses the normal queue path');
     },
   );
+
+  test(
+    'Should hold a running transfer on mobile data and release it on Wi-Fi',
+    () async {
+      final prefs = PrefServiceCache(cache: {optionDownloadWifiOnly: true});
+      queue.register('clip.mp4', 'https://x/clip.mp4', true);
+      queue.startRunning('clip.mp4');
+      final kicks = <String>[];
+      ConnectivityWatcher.debugKick = (_) => kicks.add('kick');
+      NetworkMonitor().handleAvailable(metered: false);
+      watcher.ensure(prefs);
+
+      NetworkMonitor().handleAvailable(metered: true);
+
+      final held = queue.itemFor('clip.mp4')!;
+      expect(
+        held.status,
+        DownloadStatus.paused,
+        reason:
+            'A running transfer must stop the moment the phone switches to mobile data',
+      );
+      expect(
+        held.heldForWifi,
+        isTrue,
+        reason: 'The hold marker is what brings the entry back by itself on Wi-Fi',
+      );
+      expect(
+        kicks,
+        isEmpty,
+        reason: 'Nothing may start while the network is still metered',
+      );
+
+      NetworkMonitor().handleAvailable(metered: false);
+
+      expect(
+        queue.itemFor('clip.mp4')?.status,
+        DownloadStatus.queued,
+        reason: 'Back on Wi-Fi the entry rejoins the waiting line',
+      );
+      expect(
+        queue.itemFor('clip.mp4')?.heldForWifi,
+        isFalse,
+        reason: 'A stale marker would requeue a pause the user made later',
+      );
+      expect(
+        kicks,
+        isNotEmpty,
+        reason: 'Releasing without kicking would leave the queue asleep on Wi-Fi',
+      );
+    },
+  );
+
+  test('Should not auto-resume a retryable failure on mobile data', () async {
+    final prefs = PrefServiceCache(cache: {optionDownloadWifiOnly: true});
+    queue.register('clip.mp4', 'https://x/clip.mp4', true);
+    queue.startRunning('clip.mp4');
+    queue.fail('clip.mp4', error: 'timeout');
+    final resumed = <String>[];
+    ConnectivityWatcher.debugResume = (item, prefs) =>
+        resumed.add(item.fileName);
+    NetworkMonitor().handleAvailable(metered: true);
+    watcher.ensure(prefs);
+
+    await watcher.debugProbeNow();
+
+    expect(
+      resumed,
+      isEmpty,
+      reason: 'Retrying on cellular spends the data plan the setting protects',
+    );
+    expect(queue.itemFor('clip.mp4')?.status, DownloadStatus.error);
+  });
+
+  test('Should release a held queue when the setting is turned off', () async {
+    final prefs = PrefServiceCache(cache: {optionDownloadWifiOnly: true});
+    queue.register('clip.mp4', 'https://x/clip.mp4', true);
+    await queue.pause('clip.mp4', heldForWifi: true);
+    NetworkMonitor().handleAvailable(metered: true);
+    final kicks = <String>[];
+    ConnectivityWatcher.debugKick = (_) => kicks.add('kick');
+    watcher.ensure(prefs);
+
+    await prefs.set(optionDownloadWifiOnly, false);
+
+    expect(
+      queue.itemFor('clip.mp4')?.heldForWifi,
+      isFalse,
+      reason: 'Turning the setting off must not strand what it held',
+    );
+    expect(
+      kicks,
+      isNotEmpty,
+      reason: 'The released entry has to be started, not just unmarked',
+    );
+  });
 }

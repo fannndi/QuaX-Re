@@ -40,6 +40,10 @@ class DownloadQueueItem {
   // re-encoded video at the same URL is spliced into the old one silently.
   final String? etag;
   final String? lastModified;
+  // True while the entry waits because the network is metered and the
+  // Wi-Fi-only setting is on. Persisted, so a restart keeps waiting instead of
+  // coming back paused and needing a manual Resume-all.
+  final bool heldForWifi;
 
   DownloadQueueItem({
     String? attemptId,
@@ -55,6 +59,7 @@ class DownloadQueueItem {
     this.savedUri,
     this.etag,
     this.lastModified,
+    this.heldForWifi = false,
   }) : attemptId = attemptId ?? const Uuid().v4();
 
   double get receivedMb => receivedBytes / 1048576;
@@ -73,6 +78,7 @@ class DownloadQueueItem {
     String? savedUri,
     String? etag,
     String? lastModified,
+    bool? heldForWifi,
     bool clearError = false,
   }) => DownloadQueueItem(
     attemptId: attemptId,
@@ -88,6 +94,7 @@ class DownloadQueueItem {
     savedUri: savedUri ?? this.savedUri,
     etag: etag ?? this.etag,
     lastModified: lastModified ?? this.lastModified,
+    heldForWifi: heldForWifi ?? this.heldForWifi,
   );
 
   Map<String, dynamic> toJson() => {
@@ -103,6 +110,7 @@ class DownloadQueueItem {
     'savedUri': savedUri,
     'etag': etag,
     'lastModified': lastModified,
+    'heldForWifi': heldForWifi,
   };
 
   factory DownloadQueueItem.fromJson(Map<String, dynamic> json) {
@@ -136,6 +144,7 @@ class DownloadQueueItem {
           : uriFromOldPath,
       etag: json['etag'] as String?,
       lastModified: json['lastModified'] as String?,
+      heldForWifi: json['heldForWifi'] as bool? ?? false,
     );
   }
 }
@@ -222,9 +231,16 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
             continue;
           }
           needsSave |= generated || migratedSavedLocation;
+          final waitingForWifi =
+              item.heldForWifi &&
+              item.status != DownloadStatus.done &&
+              item.status != DownloadStatus.error;
+          needsSave |= waitingForWifi && item.status != DownloadStatus.queued;
           items.add(
-            item.status == DownloadStatus.running ||
-                    item.status == DownloadStatus.queued
+            waitingForWifi
+                ? item.copyWith(status: DownloadStatus.queued, speedMbPerSec: 0)
+                : item.status == DownloadStatus.running ||
+                      item.status == DownloadStatus.queued
                 ? item.copyWith(status: DownloadStatus.paused, speedMbPerSec: 0)
                 : item,
           );
@@ -623,12 +639,20 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   /// Holds a running download: the transfer aborts, but the entry and its
   /// partial bytes stay, so [requeue]-ing it later resumes with a Range request.
   ///
+  /// [heldForWifi] marks an automatic pause by the network policy: the entry
+  /// then comes back by itself when Wi-Fi returns (or after a restart). A
+  /// manual pause clears the mark, so it stays paused until the user asks.
+  ///
   /// [_paused] is set *before* the abort hook runs, because the hook is only
   /// attached once [_downloadToTemp] has done its first awaits (a temporary
   /// directory, the cache lookup). Pausing in that window used to find no hook,
   /// so nothing aborted the socket: the entry showed "paused" and stopped
   /// updating while bytes kept flowing until the next pause or cancel.
-  Future<void> pause(String fileName, {String? attemptId}) {
+  Future<void> pause(
+    String fileName, {
+    String? attemptId,
+    bool heldForWifi = false,
+  }) {
     final index = _indexOf(fileName, attemptId: attemptId);
     if (index < 0) return Future<void>.value();
     final id = state[index].attemptId;
@@ -639,7 +663,11 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     final updated = [
       for (final item in state)
         item.attemptId == id
-            ? item.copyWith(status: DownloadStatus.paused, speedMbPerSec: 0)
+            ? item.copyWith(
+                status: DownloadStatus.paused,
+                speedMbPerSec: 0,
+                heldForWifi: heldForWifi,
+              )
             : item,
     ];
     update(updated, force: true);
@@ -665,6 +693,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
                 status: DownloadStatus.running,
                 speedMbPerSec: 0,
                 clearError: true,
+                heldForWifi: false,
               )
             : item,
     ];
@@ -699,11 +728,31 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
                 status: DownloadStatus.queued,
                 speedMbPerSec: 0,
                 clearError: true,
+                heldForWifi: false,
               )
             : item,
     ];
     update(updated, force: true);
     _save(force: true);
+  }
+
+  /// Brings back every entry parked because the network was metered (the
+  /// Wi-Fi-only setting). They rejoin the waiting line; the worker gate decides
+  /// when a transfer may actually start.
+  Future<void> releaseWifiHold() async {
+    if (!state.any((item) => item.heldForWifi)) return;
+    final updated = [
+      for (final item in state)
+        item.heldForWifi
+            ? item.copyWith(
+                status: DownloadStatus.queued,
+                speedMbPerSec: 0,
+                heldForWifi: false,
+              )
+            : item,
+    ];
+    update(updated, force: true);
+    await _save(force: true);
   }
 
   /// Rewrites the paths of finished entries after the library moved. The
@@ -767,6 +816,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
                 clearError: true,
                 savedPath: savedPath,
                 savedUri: savedUri,
+                heldForWifi: false,
               )
             : item,
     ];

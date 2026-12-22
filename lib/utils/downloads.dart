@@ -35,6 +35,25 @@ const _storageChannel = quaxMethodChannel;
 BasePrefService? _workerPrefs;
 final Map<String, BuildContext?> _workerContexts = {};
 
+/// Whether the Wi-Fi-only setting must keep the queue from starting a
+/// transfer right now. An unknown network state never holds: the enqueue path
+/// asks the platform and primes [NetworkMonitor] before it decides.
+bool shouldHoldForMetered({required bool wifiOnly, required bool? metered}) =>
+    wifiOnly && metered == true;
+
+bool _heldForMetered(BasePrefService prefs) => shouldHoldForMetered(
+  wifiOnly: prefs.get<bool>(optionDownloadWifiOnly) ?? false,
+  metered: NetworkMonitor().metered.value,
+);
+
+/// Starts the queue worker from a caller that has no download UI of its own
+/// (the connectivity watcher releasing a held queue). The worker re-checks the
+/// network policy, so this can never start a transfer on mobile data.
+void kickDownloadsWorker(BasePrefService prefs) {
+  _workerPrefs = prefs;
+  _kickWorker();
+}
+
 void _kickWorker() {
   final queue = DownloadsModel();
   _workerContexts.removeWhere(
@@ -44,6 +63,7 @@ void _kickWorker() {
     (attemptId, _) => queue.itemForAttempt(attemptId) == null,
   );
   if (_workerPrefs == null || queue.serviceUnavailable) return;
+  if (_heldForMetered(_workerPrefs!)) return;
   unawaited(
     queue.runWorker(_drainQueue).whenComplete(() {
       _workerContexts.removeWhere(
@@ -63,6 +83,9 @@ Future<void> _drainQueue() async {
     while (true) {
       final next = queue.nextQueued;
       if (next == null) return;
+      // The network may have turned metered after the kick: never start a
+      // transfer the Wi-Fi-only setting should have queued.
+      if (_heldForMetered(prefs)) return;
 
       final context = _workerContexts.remove(next.attemptId);
       await _runDownload(
@@ -336,9 +359,8 @@ Future<void> downloadUriToPickedFile(
       // Requeue instead of replacing: a fresh row would orphan the partial
       // file and its If-Range validator, restarting the transfer at zero.
       queue.requeue(existing.fileName, attemptId: existing.attemptId);
-      _workerPrefs = prefs;
       _workerContexts[existing.attemptId] = context;
-      _kickWorker();
+      await _startQueueAfterEnqueue(context, prefs);
       return;
     }
     if (existing != null && duplicate == DownloadDuplicate.finished) {
@@ -369,8 +391,33 @@ Future<void> downloadUriToPickedFile(
   }
 
   queue.register(name, url, _isVideo(name));
-  _workerPrefs = prefs;
   _workerContexts[queue.itemFor(name)!.attemptId] = context;
+  // ignore: use_build_context_synchronously
+  await _startQueueAfterEnqueue(context, prefs);
+}
+
+/// Starts the queue for a freshly enqueued transfer, unless the Wi-Fi-only
+/// setting says the phone is on mobile data: then the entry simply waits in
+/// the queue (the connectivity watcher starts it once Wi-Fi is back).
+Future<void> _startQueueAfterEnqueue(
+  BuildContext context,
+  BasePrefService prefs,
+) async {
+  _workerPrefs = prefs;
+  final wifiOnly = prefs.get<bool>(optionDownloadWifiOnly) ?? false;
+  if (!wifiOnly) {
+    _kickWorker();
+    return;
+  }
+  // No network event may have reached this process yet: ask the platform
+  // once so the decision is not made on an unknown state.
+  final metered = NetworkMonitor().metered.value ?? await isMeteredConnection();
+  if (metered != null) NetworkMonitor().handleMetered(metered: metered);
+  if (shouldHoldForMetered(wifiOnly: true, metered: metered)) {
+    // ignore: use_build_context_synchronously
+    _showQueuedForWifi(context);
+    return;
+  }
   _kickWorker();
 }
 
@@ -391,6 +438,13 @@ void _showAlreadyQueued(BuildContext context) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(L10n.of(context).download_already_queued)),
+  );
+}
+
+void _showQueuedForWifi(BuildContext context) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(L10n.of(context).download_queued_waiting_wifi)),
   );
 }
 
@@ -551,6 +605,7 @@ Future<void> _runDownload(
         if (!await _waitForRetry(
           id,
           retryDelayFor(attempt, requested: requested),
+          prefs: prefs,
         )) {
           return;
         }
@@ -615,7 +670,11 @@ Future<void> _runDownload(
   }
 }
 
-Future<bool> _waitForRetry(String attemptId, Duration delay) async {
+Future<bool> _waitForRetry(
+  String attemptId,
+  Duration delay, {
+  required BasePrefService prefs,
+}) async {
   final queue = DownloadsModel();
   bool held() {
     final item = queue.itemForAttempt(attemptId);
@@ -639,6 +698,9 @@ Future<bool> _waitForRetry(String attemptId, Duration delay) async {
     final back = await network.waitUntilOnline(isCancelled: held);
     if (!back || held()) return false;
   }
+  // Wi-Fi-only: park the entry instead of spending data on the retry. The
+  // connectivity watcher resumes it once the network is unmetered again.
+  if (_heldForMetered(prefs)) return false;
   return true;
 }
 

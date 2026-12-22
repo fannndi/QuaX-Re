@@ -9,6 +9,7 @@ import 'package:quax/client/active_account_button.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/downloads/downloads_model.dart';
 import 'package:quax/downloads/downloads_tweets_tab.dart';
+import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/library/library_model.dart';
 import 'package:quax/library/library_screen.dart';
@@ -492,9 +493,15 @@ class _QueueList extends StatelessWidget {
             child: Stack(
               children: [
                 switch (item.status) {
-                  DownloadStatus.queued => _QueuedCard(
-                    item: item,
-                    dragIndex: index,
+                  DownloadStatus.queued => ValueListenableBuilder<bool?>(
+                    valueListenable: NetworkMonitor().metered,
+                    builder: (context, metered, _) => _QueuedCard(
+                      item: item,
+                      dragIndex: index,
+                      waitingForWifi:
+                          (prefs.get<bool>(optionDownloadWifiOnly) ?? false) &&
+                          metered == true,
+                    ),
                   ),
                   DownloadStatus.running => _RunningCard(item: item),
                   DownloadStatus.paused => _PausedCard(
@@ -569,8 +576,13 @@ class _TypeAvatar extends StatelessWidget {
 class _QueuedCard extends StatelessWidget {
   final DownloadQueueItem item;
   final int? dragIndex;
+  final bool waitingForWifi;
 
-  const _QueuedCard({required this.item, this.dragIndex});
+  const _QueuedCard({
+    required this.item,
+    this.dragIndex,
+    this.waitingForWifi = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -614,7 +626,9 @@ class _QueuedCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    L10n.of(context).queue,
+                    waitingForWifi
+                        ? L10n.of(context).waiting_for_wifi
+                        : L10n.of(context).queue,
                     style: theme.textTheme.labelSmall,
                   ),
                 ],
@@ -761,9 +775,8 @@ class _PausedCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    item.totalMb == null
-                        ? L10n.of(context).paused
-                        : '${L10n.of(context).paused} \u00b7 ${item.receivedMb.toStringAsFixed(1)} MB',
+                    '${item.heldForWifi ? L10n.of(context).waiting_for_wifi : L10n.of(context).paused}'
+                    '${item.totalMb == null ? '' : ' \u00b7 ${item.receivedMb.toStringAsFixed(1)} MB'}',
                     style: theme.textTheme.labelSmall,
                   ),
                 ],

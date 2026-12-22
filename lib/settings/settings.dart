@@ -132,6 +132,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: L10n.of(context).media,
             tiles: [
               _LibraryFolderTile(prefs: prefs),
+              PrefSwitch(
+                pref: optionDownloadWifiOnly,
+                title: Text(L10n.of(context).download_wifi_only),
+                subtitle: Text(
+                  L10n.of(context).download_wifi_only_description,
+                ),
+              ),
               PrefDropdown(
                 fullWidth: false,
                 underline: const SizedBox.shrink(),

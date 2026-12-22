@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:pref/pref.dart';
+import 'package:quax/constants.dart';
 import 'package:quax/downloads/downloads_model.dart';
 import 'package:quax/downloads/network_monitor.dart';
 import 'package:quax/utils/downloads.dart';
@@ -30,6 +31,8 @@ class ConnectivityWatcher with WidgetsBindingObserver {
   bool _observing = false;
   bool _foreground = true;
   bool _networkListenerAttached = false;
+  bool _meteredListenerAttached = false;
+  bool _wifiOnlyListenerAttached = false;
 
   @visibleForTesting
   static bool? debugForeground;
@@ -38,8 +41,13 @@ class ConnectivityWatcher with WidgetsBindingObserver {
   @visibleForTesting
   static void Function(DownloadQueueItem item, BasePrefService prefs)?
   debugResume;
+  @visibleForTesting
+  static void Function(BasePrefService prefs)? debugKick;
 
   bool get isForeground => debugForeground ?? _foreground;
+
+  void _kick(BasePrefService prefs) =>
+      (debugKick ?? kickDownloadsWorker)(prefs);
 
   void ensure(BasePrefService prefs) {
     _prefs = prefs;
@@ -55,8 +63,80 @@ class ConnectivityWatcher with WidgetsBindingObserver {
       _networkListenerAttached = true;
       NetworkMonitor().revision.addListener(_onNetworkChanged);
     }
-    if (DownloadsModel().state.any(_isCandidate)) {
-      scheduleCheck();
+    if (!_meteredListenerAttached) {
+      // Wi-Fi-only downloads: pausing the running transfer and releasing the
+      // held queue both hang off the metered flag.
+      _meteredListenerAttached = true;
+      NetworkMonitor().metered.addListener(_onMeteredChanged);
+    }
+    if (!_wifiOnlyListenerAttached) {
+      _wifiOnlyListenerAttached = true;
+      prefs.addKeyListener(optionDownloadWifiOnly, _onWifiOnlyChanged);
+    }
+    unawaited(_refreshMetered());
+    final queue = DownloadsModel();
+    final waitingOnData =
+        (prefs.get<bool>(optionDownloadWifiOnly) ?? false) &&
+        queue.state.any((item) => item.status == DownloadStatus.queued);
+    if (queue.state.any(_isCandidate) || waitingOnData) scheduleCheck();
+  }
+
+  /// A process that starts on cellular never saw a network event, so the
+  /// metered flag would be unknown until the first switch. Ask once.
+  Future<void> _refreshMetered() async {
+    final metered = await isMeteredConnection();
+    if (metered == null) return;
+    NetworkMonitor().handleMetered(metered: metered);
+    _onMeteredChanged();
+  }
+
+  void _onMeteredChanged() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final wifiOnly = prefs.get<bool>(optionDownloadWifiOnly) ?? false;
+    final metered = NetworkMonitor().metered.value;
+    if (!wifiOnly || metered == null) return;
+    if (metered) {
+      _holdRunningForWifi();
+    } else {
+      _releaseWifiHold(prefs);
+    }
+  }
+
+  /// Switching to mobile data mid-transfer pauses the running entry instead of
+  /// spending the plan. The bytes stay for the Range resume.
+  void _holdRunningForWifi() {
+    final queue = DownloadsModel();
+    for (final item in queue.state
+        .where((item) => item.status == DownloadStatus.running)
+        .toList()) {
+      queue.pause(item.fileName, attemptId: item.attemptId, heldForWifi: true);
+    }
+  }
+
+  void _releaseWifiHold(BasePrefService prefs) {
+    final queue = DownloadsModel();
+    if (queue.state.any((item) => item.heldForWifi)) {
+      unawaited(queue.releaseWifiHold());
+    }
+    if (isForeground) _kick(prefs);
+  }
+
+  void _onWifiOnlyChanged() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    if (!(prefs.get<bool>(optionDownloadWifiOnly) ?? false)) {
+      // Turning the setting off must not strand what it held.
+      _releaseWifiHold(prefs);
+      return;
+    }
+    switch (NetworkMonitor().metered.value) {
+      case true:
+        _holdRunningForWifi();
+      case false:
+        if (isForeground) _kick(prefs);
+      case null:
+        unawaited(_refreshMetered());
     }
   }
 
@@ -77,9 +157,16 @@ class ConnectivityWatcher with WidgetsBindingObserver {
     if (!_foreground) {
       unawaited(DownloadsModel().flush());
     }
-    if (_foreground && DownloadsModel().state.any(_isCandidate)) {
-      scheduleCheck();
+    if (!_foreground) return;
+    final prefs = _prefs;
+    final queue = DownloadsModel();
+    // A held queue can only be started from the foreground (Android 12+
+    // refuses a foreground service started from the background).
+    if (prefs != null &&
+        queue.state.any((item) => item.status == DownloadStatus.queued)) {
+      _kick(prefs);
     }
+    if (queue.state.any(_isCandidate)) scheduleCheck();
   }
 
   /// Called whenever an entry leaves the running state: keeps the probe alive
@@ -120,12 +207,30 @@ class ConnectivityWatcher with WidgetsBindingObserver {
         (attemptId, _) => !queuedAttemptIds.contains(attemptId),
       );
       final candidates = queue.state.where(_isCandidate).toList();
-      if (candidates.isEmpty) {
+      final wifiOnly = prefs.get<bool>(optionDownloadWifiOnly) ?? false;
+      if (wifiOnly) {
+        // Devices without the native callback only learn about a Wi-Fi
+        // switch here; a changed flag releases the held queue through the
+        // metered listener.
+        final metered = await isMeteredConnection();
+        if (metered != null) NetworkMonitor().handleMetered(metered: metered);
+      }
+      final holding = shouldHoldForMetered(
+        wifiOnly: wifiOnly,
+        metered: NetworkMonitor().metered.value,
+      );
+      final waitingForWifi =
+          holding &&
+          queue.state.any((item) => item.status == DownloadStatus.queued);
+      if (candidates.isEmpty && !waitingForWifi) {
         _stop();
         return;
       }
 
       if (!await _reachable() || !isForeground) return;
+      // Auto-retrying on mobile data would spend the plan the setting exists
+      // to protect; the entries keep their partial bytes for Wi-Fi.
+      if (holding) return;
 
       for (final item in candidates) {
         if (!isForeground || queue.itemForAttempt(item.attemptId) == null) {
@@ -160,6 +265,14 @@ class ConnectivityWatcher with WidgetsBindingObserver {
     if (_networkListenerAttached) {
       NetworkMonitor().revision.removeListener(_onNetworkChanged);
       _networkListenerAttached = false;
+    }
+    if (_meteredListenerAttached) {
+      NetworkMonitor().metered.removeListener(_onMeteredChanged);
+      _meteredListenerAttached = false;
+    }
+    if (_wifiOnlyListenerAttached) {
+      _prefs?.removeKeyListener(optionDownloadWifiOnly, _onWifiOnlyChanged);
+      _wifiOnlyListenerAttached = false;
     }
     _autoResumes.clear();
     _prefs = null;
