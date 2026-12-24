@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pref/pref.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/home/home_feed_filter.dart';
 import 'package:quax/home/home_seen_ids.dart';
 import 'package:quax/tweet/paginated_tweet_list.dart';
 import 'package:quax/tweet/tweet_context_scope.dart';
@@ -36,7 +38,7 @@ class _ForYouTweetsState extends State<ForYouTweets>
   @override
   bool get wantKeepAlive => true;
 
-  Future<TweetPageResult> _loadTweets(String? cursor) async {
+  Future<TweetStatus> _fetchTweets(String? cursor) async {
     // A refresh tells X what is already on screen, so the ranked feed answers
     // with different posts instead of the same launch slice.
     final seen = cursor == null ? seenTweetIdsFor(widget.feed.items) : null;
@@ -59,11 +61,29 @@ class _ForYouTweetsState extends State<ForYouTweets>
         'QuaX foryou entries=${result.chains.length} seen=${seen?.length ?? 0} cursor=${result.cursorBottom ?? '-'}',
       );
     }
+    return result;
+  }
+
+  Future<TweetPageResult> _loadTweets(String? cursor) async {
+    final filter = HomeFeedFilter.fromPrefs(
+      PrefService.of(context, listen: false),
+    );
+    final result = await fetchFilteredHomePage(
+      filter: filter,
+      cursor: cursor,
+      // A refresh must not pull old posts from further pages; a first load
+      // may scan extra pages so an active filter does not show an empty feed.
+      skipEmptyPages: cursor != null || !widget.feed.hasItems,
+      fetchPage: (pageCursor) async {
+        final page = await _fetchTweets(pageCursor);
+        return (chains: page.chains, nextCursor: page.cursorBottom);
+      },
+    );
     if (mounted) {
       // Warm the pictures just below the viewport.
       unawaited(prefetchChainImages(context, result.chains));
     }
-    return (chains: result.chains, nextCursor: result.cursorBottom);
+    return result;
   }
 
   @override

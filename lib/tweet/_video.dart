@@ -338,7 +338,7 @@ class _TweetVideoState extends State<TweetVideo> with WidgetsBindingObserver {
             );
       await controller.setupDataSource(dataSource);
       // Silent looping GIFs must never grab audio focus and pause other apps.
-      controller.setMixWithOthers(disableControls || mixWithOthers);
+      controller.setMixWithOthers(mixWithOthers: disableControls || mixWithOthers);
       await controller.setVolume(startMuted ? 0.0 : 1.0);
 
       return PooledVideo(

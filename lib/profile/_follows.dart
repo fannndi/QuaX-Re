@@ -67,13 +67,13 @@ class _ProfileFollowsState extends State<ProfileFollows> with AutomaticKeepAlive
             builderDelegate: PagedChildBuilderDelegate(
               invisibleItemsThreshold: 8,
               itemBuilder: (context, user, index) => UserTile(user: user),
-              firstPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              firstPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context).unable_to_load_the_list_of_follows,
                 onRetry: fetchNextPage,
               ),
-              newPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              newPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context).unable_to_load_the_next_page_of_follows,

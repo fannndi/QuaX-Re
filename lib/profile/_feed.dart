@@ -131,7 +131,7 @@ class _ProfileTweetFeedState extends State<ProfileTweetFeed>
                   addAutomaticKeepAlives: false,
                   // Same tuning as the home feed: build media ahead of the viewport
                   // and fetch the next page a few chains before the bottom.
-                  cacheExtent: 1200,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
                   builderDelegate: PagedChildBuilderDelegate(
                     invisibleItemsThreshold: 8,
                     firstPageProgressIndicatorBuilder: (context) =>
@@ -145,14 +145,14 @@ class _ProfileTweetFeedState extends State<ProfileTweetFeed>
                         isPinned: chain.isPinned,
                       );
                     },
-                    firstPageErrorIndicatorBuilder: (context) =>
+                    firstPageErrorIndicatorBuilder: (context, _) =>
                         FullPageErrorWidget(
                           error: pagingErrorOf(state)?.error,
                           stackTrace: pagingErrorOf(state)?.stackTrace,
                           prefix: L10n.of(context).unable_to_load_the_tweets,
                           onRetry: fetchNextPage,
                         ),
-                    newPageErrorIndicatorBuilder: (context) =>
+                    newPageErrorIndicatorBuilder: (context, _) =>
                         FullPageErrorWidget(
                           error: pagingErrorOf(state)?.error,
                           stackTrace: pagingErrorOf(state)?.stackTrace,

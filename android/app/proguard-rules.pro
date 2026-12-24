@@ -5,7 +5,7 @@
 # paths a consumer rule's `-keep class ...exoplayer.**` does not reach, and the
 # failure mode is a ClassNotFoundException inside ExoPlayer at playback time —
 # only in release and profile, since R8 does not run in debug.
--keep class uz.shs.better_player_plus.** { *; }
+-keep class uz.plugin.better_player_plus.** { *; }
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 

@@ -365,7 +365,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
     if (!_networkStatus.online.value) return;
 
     final items = _controller.value.items;
-    if (items == null || items.isEmpty) return;
+    if (items.isEmpty) return;
     if (DateTime.now().difference(_lastLoadedAt) < _staleAfter) return;
 
     // Drive the visible pull-to-refresh spinner, so the automatic fetch reads
@@ -390,7 +390,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
     _firstLoadStarted = false;
     setState(() {});
     _maybeStartFirstLoad();
-    if (_controller.value.error != null && _controller.value.items == null) {
+    if (_controller.value.error != null && _controller.value.items.isEmpty) {
       _controller.fetchNextPage();
     }
   }
@@ -420,7 +420,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
   }
 
   void _onControllerChanged() {
-    if (_controller.value.items?.isNotEmpty ?? false) {
+    if (_controller.value.items.isNotEmpty) {
       _lastLoadedAt = DateTime.now();
     }
     if (mounted) setState(() {});
@@ -492,7 +492,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
 
   String? _currentTopId() {
     final items = _controller.value.items;
-    return (items == null || items.isEmpty) ? null : items.first.id;
+    return items.isEmpty ? null : items.first.id;
   }
 
   void _onScroll() {
@@ -550,7 +550,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
         '${prefs.prefix}scroll.$key.at',
         DateTime.now().millisecondsSinceEpoch,
       );
-      final loadedPages = _controller.value.pages?.length ?? 0;
+      final loadedPages = _controller.value.pages.length;
       if (loadedPages > 0) {
         store.setInt('${prefs.prefix}scroll.$key.pages', loadedPages);
       }
@@ -566,11 +566,11 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
 
     final state = _controller.value;
     final items = state.items;
-    if (items == null || items.isEmpty || !_scrollController.hasClients) return;
+    if (items.isEmpty || !_scrollController.hasClients) return;
 
     final prefs = PrefService.of(context, listen: false);
     final savedPages = prefs.get<int>('scroll.$key.pages') ?? 1;
-    final loadedPages = state.pages?.length ?? 0;
+    final loadedPages = state.pages.length;
     if (loadedPages < savedPages && state.hasNextPage && state.error == null) {
       // Restoring after only the first page would clamp a deep offset to the
       // end of that page. Fetch the missing pages first, outside build so the
@@ -649,7 +649,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
   void _maybeStartFirstLoad() {
     if (_firstLoadStarted) return;
     final state = _controller.value;
-    if (state.items != null || state.error != null) return;
+    if (state.hasFetched || state.error != null) return;
     _firstLoadStarted = true;
     // Deferred: we're called from build() and fetchNextPage() mutates the
     // controller synchronously, which would setState() mid-build via our listener.
@@ -699,7 +699,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
 
     final state = _controller.value;
     if (!_networkStatus.online.value &&
-        state.items == null &&
+        !state.hasFetched &&
         state.error == null) {
       _networkStatus.check();
       return _buildOffline(context);
@@ -719,7 +719,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
         // Pre-build items further ahead of the viewport: heavy media cards need
         // decode time, and the default ~250px cache causes visible stutter.
         // 1200px also makes the pager fetch the next page a screen earlier.
-        cacheExtent: 1200,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
         builderDelegate: PagedChildBuilderDelegate(
           // Start fetching when this many chains are still below the viewport:
           // the next page arrives before the reader reaches the bottom, so a
@@ -728,7 +728,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
           itemBuilder: (context, chain, index) => _buildChain(context, chain),
           firstPageProgressIndicatorBuilder: (context) =>
               const TweetListSkeleton(),
-          firstPageErrorIndicatorBuilder: (context) =>
+          firstPageErrorIndicatorBuilder: (context, _) =>
               _networkStatus.online.value
               ? FullPageErrorWidget(
                   error: pagingErrorOf(state)?.error,
@@ -737,7 +737,7 @@ class _PaginatedTweetListState extends State<PaginatedTweetList>
                   onRetry: fetchNextPage,
                 )
               : _buildOffline(context),
-          newPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+          newPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
             error: pagingErrorOf(state)?.error,
             stackTrace: pagingErrorOf(state)?.stackTrace,
             prefix: widget.newPageErrorPrefix,

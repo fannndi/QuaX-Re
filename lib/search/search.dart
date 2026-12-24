@@ -222,13 +222,13 @@ class _UserSearchResultList extends StatelessWidget {
               firstPageProgressIndicatorBuilder: (context) =>
                   const Center(child: CircularProgressIndicator()),
               itemBuilder: (context, user, index) => UserTile(user: user),
-              firstPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              firstPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context).unable_to_load_the_search_results,
                 onRetry: fetchNextPage,
               ),
-              newPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              newPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context).unable_to_load_the_next_page_of_tweets,

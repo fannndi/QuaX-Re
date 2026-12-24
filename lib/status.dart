@@ -115,14 +115,14 @@ class _StatusScreenState extends State<_StatusScreen> {
   bool get _showingPreview {
     final state = _pagingController.value;
     return widget.initialTweet != null &&
-        state.items == null &&
+        !state.hasFetched &&
         state.error == null;
   }
 
   void _maybeStartFirstLoad() {
     if (_firstLoadStarted) return;
     final state = _pagingController.value;
-    if (state.items != null || state.error != null) return;
+    if (state.hasFetched || state.error != null) return;
     _firstLoadStarted = true;
     // Deferred: we're called from build() and fetchNextPage() mutates the
     // controller synchronously, which would setState() mid-build via our listener.
@@ -232,13 +232,13 @@ class _StatusScreenState extends State<_StatusScreen> {
                   ),
                 );
               },
-              firstPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              firstPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context).unable_to_load_the_tweet,
                 onRetry: fetchNextPage,
               ),
-              newPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+              newPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                 error: pagingErrorOf(state)?.error,
                 stackTrace: pagingErrorOf(state)?.stackTrace,
                 prefix: L10n.of(context)

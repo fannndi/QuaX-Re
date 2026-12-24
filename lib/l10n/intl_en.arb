@@ -347,6 +347,14 @@
   "@general": {},
   "hide_sensitive_tweets": "Hide sensitive posts",
   "@hide_sensitive_tweets": {},
+  "hide_short_videos_home": "Hide short videos",
+  "@hide_short_videos_home": {},
+  "hide_short_videos_home_description": "Hides native videos shorter than the limit below in the Home For You and Following feeds. GIFs and posts without video stay visible.",
+  "@hide_short_videos_home_description": {},
+  "hide_videos_under": "Hide videos under",
+  "@hide_videos_under": {},
+  "hide_videos_under_description": "Applies only to the Home feed filters.",
+  "@hide_videos_under_description": {},
   "home": "Home",
   "@home": {},
   "image_quality": "Image quality",
@@ -980,6 +988,18 @@
   "@video_feed_like": {},
   "video_feed_load_more": "Load more videos",
   "@video_feed_load_more": {},
+  "video_minutes": "{minutes} min",
+  "@video_minutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "video_only_home": "Video only",
+  "@video_only_home": {},
+  "video_only_home_description": "Shows only native videos in the Home For You and Following feeds, skipping text, photo, and GIF posts.",
+  "@video_only_home_description": {},
   "video_prefetch": "Video prefetch duration",
   "@video_prefetch": {},
   "video_prefetch_description": "How much of a video is loaded ahead of playback. A shorter duration saves data and memory but may cause more pauses to load on unstable connections.",

@@ -9,6 +9,7 @@ import 'package:quax/constants.dart';
 import 'package:quax/home/_following.dart';
 import 'package:quax/home/_for_you.dart';
 import 'package:quax/home/home_events.dart';
+import 'package:quax/home/home_feed_filter.dart';
 import 'package:quax/tweet/paginated_tweet_list.dart';
 import 'package:quax/generated/l10n.dart';
 import 'package:quax/group/_feed_shell.dart';
@@ -48,7 +49,12 @@ class HomeFeeds {
   /// Switching the active account speaks for a different timeline: drop both
   /// feeds instead of merging the new first page on top of the previous
   /// login's posts.
-  void resetForAccountSwitch() {
+  void resetForAccountSwitch() => _resetBoth();
+
+  /// Home filter preferences changed: reload both timelines with the new rules.
+  void resetForFilterChange() => _resetBoth();
+
+  void _resetBoth() {
     forYou.reset();
     following.reset();
   }
@@ -73,6 +79,8 @@ class _FeedScreenState extends State<FeedScreen>
   final HomeFeeds _feeds = HomeFeeds();
   TabController? _tabController;
   FeedRefreshController? _refreshController;
+  BasePrefService? _filterPrefs;
+  Timer? _filterReloadTimer;
 
   @override
   void didChangeDependencies() {
@@ -82,6 +90,33 @@ class _FeedScreenState extends State<FeedScreen>
     } on ProviderNotFoundException {
       _refreshController = null;
     }
+    _attachHomeFilterPrefs(PrefService.of(context, listen: false));
+  }
+
+  void _attachHomeFilterPrefs(BasePrefService prefs) {
+    if (identical(prefs, _filterPrefs)) return;
+    _detachHomeFilterPrefs();
+    _filterPrefs = prefs;
+    for (final key in homeFeedFilterPrefKeys) {
+      prefs.addKeyListener(key, _onHomeFilterChanged);
+    }
+  }
+
+  void _detachHomeFilterPrefs() {
+    final prefs = _filterPrefs;
+    if (prefs == null) return;
+    for (final key in homeFeedFilterPrefKeys) {
+      prefs.removeKeyListener(key, _onHomeFilterChanged);
+    }
+    _filterPrefs = null;
+  }
+
+  void _onHomeFilterChanged() {
+    _filterReloadTimer?.cancel();
+    _filterReloadTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      _feeds.resetForFilterChange();
+    });
   }
 
   @override
@@ -149,6 +184,8 @@ class _FeedScreenState extends State<FeedScreen>
   void dispose() {
     accountsRevision.removeListener(_onAccountsChanged);
     homeFeedSelected.removeListener(_onHomeSelected);
+    _filterReloadTimer?.cancel();
+    _detachHomeFilterPrefs();
     _tabController?.dispose();
     _feeds.dispose();
     super.dispose();

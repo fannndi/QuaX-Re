@@ -15,6 +15,12 @@ const optionTextScaleFactor = 'accessibility.text_scale_factor';
 const optionDisableScreenshots = 'disable_screenshots';
 
 const optionHomeDefaultFeedTab = 'home.default_feed_tab';
+const optionHomeVideoOnly = 'home.video_only';
+const optionHomeHideShortVideos = 'home.hide_short_videos';
+const optionHomeHideShortVideosMinutes = 'home.hide_short_videos_minutes';
+const int minHomeShortVideoMinutes = 1;
+const int maxHomeShortVideoMinutes = 10;
+const int defaultHomeShortVideoMinutes = 2;
 
 const optionImageQuality = 'media.size';
 const optionMediaVideoQuality = 'media.video_quality';

@@ -50,7 +50,7 @@ if (keystoreFile != null && !keystoreFile.isEmpty()) {
 
 android {
     namespace 'com.teskann.quax'
-    compileSdkVersion 36
+    compileSdkVersion 37
     ndkVersion = "30.0.16248370"
 
     dependenciesInfo {
@@ -69,10 +69,11 @@ android {
     defaultConfig {
         applicationId "com.fannndi.quaxre"
         minSdkVersion flutter.minSdkVersion
-        // 36, matching Flutter's own FlutterExtension and every plugin
-        // (better_player_plus compiles against 36). On Android 11+ the library
-        // uses MANAGE_EXTERNAL_STORAGE; on Android 10 devices the legacy flag
-        // below is still honoured, which is why both routes exist.
+        // secure_content 3.x requires compileSdk 37 (set above), while target 36
+        // keeps the runtime permission behaviour the storage layer was built for.
+        // On Android 11+ the library uses MANAGE_EXTERNAL_STORAGE; on Android 10
+        // devices the legacy flag below is still honoured, which is why both
+        // routes exist.
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName

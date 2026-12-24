@@ -1,9 +1,9 @@
 import 'package:infinite_scroll_pagination/infinite_scroll_pagination.dart';
 
 /// Carries an error together with its stack trace through
-/// infinite_scroll_pagination v5.
+/// infinite_scroll_pagination.
 ///
-/// The v5 [PagingController] only stores the object thrown by `fetchPage`
+/// The [PagingController] only stores the object thrown by `fetchPage`
 /// (the stack trace is dropped) and *rethrows* anything that is not an
 /// [Exception]. Our error widgets need both the error and its stack trace, so
 /// `fetchPage` callbacks wrap failures in this type.
@@ -29,13 +29,13 @@ typedef CursorPage<C, T> = ({List<T> items, C? nextCursor});
 /// (`null` for the first page).
 typedef CursorPageFetcher<C, T> = Future<CursorPage<C, T>> Function(C? cursor);
 
-/// Bridges the app's cursor-paginated APIs onto infinite_scroll_pagination v5,
+/// Bridges the app's cursor-paginated APIs onto infinite_scroll_pagination,
 /// which drives fetching itself via `getNextPageKey`/`fetchPage`.
 ///
-/// v5 treats a `null` page key as "no more pages", so a nullable API cursor
-/// can't double as the page key — we page with monotonic `int` keys and carry
-/// the real cursor across fetches here. Each [CursorPageFetcher] returns its
-/// items plus the next cursor (`null` ends pagination); errors are wrapped in
+/// A `null` page key means "no more pages", so a nullable API cursor can't
+/// double as the page key — we page with monotonic `int` keys and carry the
+/// real cursor across fetches here. Each [CursorPageFetcher] returns its items
+/// plus the next cursor (`null` ends pagination); errors are wrapped in
 /// [PagingError] so the stack trace survives to the error widgets.
 class CursorPagingController<C, T> {
   late final PagingController<int, T> pagingController;
@@ -51,7 +51,7 @@ class CursorPagingController<C, T> {
     pagingController = PagingController<int, T>(
       getNextPageKey: (state) {
         final keys = state.keys;
-        if (keys == null || keys.isEmpty) return 0;
+        if (keys.isEmpty) return 0;
         return _reachedEnd ? null : keys.last + 1;
       },
       fetchPage: _fetchPage,
@@ -59,7 +59,11 @@ class CursorPagingController<C, T> {
   }
 
   /// The flattened items fetched so far, or `null` before the first page loads.
-  List<T>? get items => pagingController.value.items;
+  ///
+  /// v6 makes the state's item list non-nullable (empty before the first
+  /// fetch), while callers and tests still use `null` to mean "not loaded".
+  List<T>? get items =>
+      pagingController.value.hasFetched ? pagingController.value.items : null;
 
   /// Whether the current cursor chain has a next page.
   bool get hasMore => !_reachedEnd;

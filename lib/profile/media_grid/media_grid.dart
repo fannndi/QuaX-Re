@@ -91,14 +91,14 @@ class _MediaGridState extends State<MediaGrid>
                   item: item,
                   gifGate: _gifGate,
                 ),
-                firstPageErrorIndicatorBuilder: (context) =>
+                firstPageErrorIndicatorBuilder: (context, _) =>
                     FullPageErrorWidget(
                       error: pagingErrorOf(state)?.error,
                       stackTrace: pagingErrorOf(state)?.stackTrace,
                       prefix: widget.firstPageErrorPrefix,
                       onRetry: fetchNextPage,
                     ),
-                newPageErrorIndicatorBuilder: (context) => FullPageErrorWidget(
+                newPageErrorIndicatorBuilder: (context, _) => FullPageErrorWidget(
                   error: pagingErrorOf(state)?.error,
                   stackTrace: pagingErrorOf(state)?.stackTrace,
                   prefix: widget.newPageErrorPrefix,

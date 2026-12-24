@@ -286,6 +286,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: L10n.of(context).tweets,
             tiles: [
               PrefSwitch(
+                pref: optionHomeVideoOnly,
+                title: Text(L10n.of(context).video_only_home),
+                subtitle: Text(L10n.of(context).video_only_home_description),
+              ),
+              PrefSwitch(
+                pref: optionHomeHideShortVideos,
+                title: Text(L10n.of(context).hide_short_videos_home),
+                subtitle: Text(
+                  L10n.of(context).hide_short_videos_home_description,
+                ),
+              ),
+              const _HomeShortVideoThresholdTile(),
+              PrefSwitch(
                 pref: optionUseAbsoluteTimestamp,
                 title: Text(L10n.of(context).use_absolute_timestamp),
                 subtitle: Text(
@@ -460,6 +473,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// The library row: shows the mode and where downloads live, and opens the
 /// storage sheet where the reader can switch between hidden app storage and a
 /// visible folder without losing the media already downloaded.
+class _HomeShortVideoThresholdTile extends StatelessWidget {
+  const _HomeShortVideoThresholdTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = PrefService.of(context);
+    final l10n = L10n.of(context);
+    final hideShort = prefs.get<bool>(optionHomeHideShortVideos) ?? false;
+    final stored =
+        prefs.get<int>(optionHomeHideShortVideosMinutes) ??
+        defaultHomeShortVideoMinutes;
+    final minutes = stored.clamp(
+      minHomeShortVideoMinutes,
+      maxHomeShortVideoMinutes,
+    );
+
+    return ListTile(
+      enabled: hideShort,
+      title: Row(
+        children: [
+          Text(l10n.hide_videos_under),
+          Expanded(
+            child: Slider(
+              value: minutes.toDouble(),
+              min: minHomeShortVideoMinutes.toDouble(),
+              max: maxHomeShortVideoMinutes.toDouble(),
+              divisions: maxHomeShortVideoMinutes - minHomeShortVideoMinutes,
+              label: l10n.video_minutes(minutes),
+              onChanged: hideShort
+                  ? (value) => prefs.set<int>(
+                      optionHomeHideShortVideosMinutes,
+                      value.round(),
+                    )
+                  : null,
+            ),
+          ),
+          Text(l10n.video_minutes(minutes)),
+        ],
+      ),
+      subtitle: Text(l10n.hide_videos_under_description),
+    );
+  }
+}
+
 class _LibraryFolderTile extends StatefulWidget {
   final BasePrefService prefs;
 

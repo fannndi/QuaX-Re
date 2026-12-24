@@ -177,6 +177,7 @@ class _LibraryStorageSheetState extends State<_LibraryStorageSheet> {
   }
 
   Future<void> _pickVisible() async {
+    // ignore: deprecated_member_use
     final picked = await FilePicker.getDirectoryPath();
     if (picked == null || !mounted) return;
     // A reader who navigates into the existing QuaXLibrary should keep it as
@@ -342,6 +343,7 @@ class _LibraryStorageSheetState extends State<_LibraryStorageSheet> {
       return;
     }
 
+    // ignore: deprecated_member_use
     final picked = await FilePicker.getDirectoryPath();
     if (picked == null || !mounted) return;
     if (!await _model.ensureStorageAccess()) {

@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_triple/flutter_triple.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -1398,6 +1398,9 @@ class LibraryModel extends Store<List<LibraryEntry>> {
   /// `.nomedia` marker and remembers it. Returns false when no folder was
   /// chosen or the folder refused writes.
   Future<bool> setupLibrary({ValueNotifier<String?>? error}) async {
+    // The library owns absolute paths and writes with dart:io; an Android SAF
+    // content URI from pickDirectory() cannot back that model.
+    // ignore: deprecated_member_use
     final picked = await FilePicker.getDirectoryPath();
     if (picked == null) return false;
 

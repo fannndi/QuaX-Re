@@ -926,6 +926,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (entries.isEmpty) return;
 
     final l10n = L10n.of(context);
+    // ignore: deprecated_member_use
     final picked = await FilePicker.getDirectoryPath();
     if (picked == null || !mounted) return;
     if (!await _model.ensureStorageAccess()) {
@@ -1252,6 +1253,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       return;
     }
+    // ignore: deprecated_member_use
     final source = await FilePicker.getDirectoryPath();
     if (source == null || !mounted) return;
 
