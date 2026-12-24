@@ -87,6 +87,7 @@ void main() {
 
     const allowed = {
       'lib/client/client.dart',
+      'lib/client/client_operations.dart',
       'lib/client/client_regular_account.dart',
       'lib/client/client_unauthenticated.dart',
       'lib/client/http_client.dart',
@@ -122,6 +123,7 @@ void main() {
     const allowedImports = {
       'lib/catcher/exceptions.dart',
       'lib/client/client.dart',
+      'lib/client/client_operations.dart',
       'lib/client/client_regular_account.dart',
       'lib/client/client_unauthenticated.dart',
       'lib/client/http_client.dart',

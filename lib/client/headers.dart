@@ -39,6 +39,7 @@ class TwitterHeaders {
     switch (operation) {
       case 'HomeTimeline':
       case 'HomeLatestTimeline':
+      case 'HomeLatestTimelineQuery':
         return 'https://x.com/home';
       case 'SearchTimeline':
         return 'https://x.com/search';

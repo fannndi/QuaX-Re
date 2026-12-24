@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/home/home_seen_ids.dart';
 import 'package:quax/tweet/paginated_tweet_list.dart';
 import 'package:quax/tweet/tweet_context_scope.dart';
 import 'package:quax/tweet/tweet_load_counter.dart';
@@ -30,9 +31,13 @@ class _FollowingTweetsState extends State<FollowingTweets>
   bool get wantKeepAlive => true;
 
   Future<TweetPageResult> _loadTweets(String? cursor) async {
+    // Tell X what is already on screen on a refresh so Following answers with
+    // genuinely new posts instead of repeating the same page.
+    final seen = cursor == null ? seenTweetIdsFor(widget.feed.items) : null;
     final result = await Twitter.getHomeLatestTimeline(
       cursor: cursor,
       count: pageSize,
+      seenTweetIds: seen,
       getTweetsCounter: _loadCounter.get,
       incrementTweetsCounter: _loadCounter.increment,
       resetTweetsCounter: _loadCounter.reset,
@@ -41,7 +46,7 @@ class _FollowingTweetsState extends State<FollowingTweets>
       // An empty page here is normal for a quiet following list; the feed
       // keeps its items instead of blanking (see applyFirstPage).
       debugPrint(
-        'QuaX following entries=${result.chains.length} cursor=${result.cursorBottom ?? '-'}',
+        'QuaX following entries=${result.chains.length} seen=${seen?.length ?? 0} cursor=${result.cursorBottom ?? '-'}',
       );
     }
     if (mounted) {

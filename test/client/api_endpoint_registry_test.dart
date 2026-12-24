@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quax/constants.dart';
 
 void main() {
-  test('Should pin every GraphQL operation to the 2026-11-20 community contract', () {
+  test('Should pin every GraphQL operation to the 2026-12-23 x-web contract', () {
     const expected = <String, (String, String)>{
-      'HomeTimeline': ('GET', 'KmJCeZ__ef1fNos7tKN_fg'),
-      'HomeLatestTimeline': ('POST', 'IVA5BUbeYPTrpYekQH7jiA'),
+      'HomeTimeline': ('GET', 'FkuL11P0UCpzWfHneOc9cw'),
+      'HomeLatestTimeline': ('GET', 'R18v7AnGDBqeNiOnHove3Q'),
       'UserByRestId': ('GET', 'mxaYWwt52eAb6OAzYHMVzg'),
       'UserByScreenName': ('GET', 'AMIBMjtxEEATh4z8V9GtRg'),
       'Following': ('GET', 'eDqlbOS46zda8jDT8dEQ_Q'),
@@ -36,7 +36,9 @@ void main() {
       );
       expect(
         endpoint.operation,
-        entry.key,
+        entry.key == 'HomeLatestTimeline'
+            ? 'HomeLatestTimelineQuery'
+            : entry.key,
         reason: 'The registry key and GraphQL path operation must agree',
       );
       expect(
@@ -53,7 +55,7 @@ void main() {
 
     expect(
       uri.toString(),
-      'https://x.com/i/api/graphql/IVA5BUbeYPTrpYekQH7jiA/HomeLatestTimeline?variables=%7B%22count%22%3A20%7D',
+      'https://x.com/i/api/graphql/R18v7AnGDBqeNiOnHove3Q/HomeLatestTimelineQuery?variables=%7B%22count%22%3A20%7D',
       reason: 'Client and probe must issue the same host, query id, operation and encoding',
     );
   });

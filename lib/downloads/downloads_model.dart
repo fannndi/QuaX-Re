@@ -9,148 +9,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:quax/downloads/download_notifications.dart';
 import 'package:quax/downloads/download_paths.dart';
 import 'package:quax/utils/atomic_file.dart';
+import 'package:quax/utils/iterables.dart';
 import 'package:uuid/uuid.dart';
 
-/// queued: waiting for its turn (downloads run one at a time, so parallel
-/// transfers never fight over the connection); paused: held by the user with
-/// its partial bytes kept for a later resume.
-enum DownloadStatus { queued, running, paused, done, error }
-
-/// One entry of the downloads queue / history. The item survives app
-/// restarts through a small JSON ledger (Hentoid's queue.json idea), so failed
-/// downloads can be retried and finished ones stay listed.
-class DownloadQueueItem {
-  final String attemptId;
-  final String fileName;
-  final String url;
-  final bool isVideo;
-  final int receivedBytes;
-  final int? totalBytes;
-  final double speedMbPerSec;
-  final DownloadStatus status;
-  final String? error;
-  // Where the file actually landed. Duplicate names get a timestamp suffix,
-  // so the queue row cannot assume libraryPath/fileName still points at it.
-  final String? savedPath;
-  // A system save dialog can return a SAF content URI instead. It is kept
-  // separate so no code ever passes `/document/...` to dart:io.
-  final String? savedUri;
-  // The object the partial bytes belong to. A resume sends the first of these
-  // as If-Range, so a 206 can only continue the same file: without it a
-  // re-encoded video at the same URL is spliced into the old one silently.
-  final String? etag;
-  final String? lastModified;
-  // True while the entry waits because the network is metered and the
-  // Wi-Fi-only setting is on. Persisted, so a restart keeps waiting instead of
-  // coming back paused and needing a manual Resume-all.
-  final bool heldForWifi;
-
-  DownloadQueueItem({
-    String? attemptId,
-    required this.fileName,
-    required this.url,
-    required this.isVideo,
-    required this.receivedBytes,
-    this.totalBytes,
-    this.speedMbPerSec = 0,
-    this.status = DownloadStatus.running,
-    this.error,
-    this.savedPath,
-    this.savedUri,
-    this.etag,
-    this.lastModified,
-    this.heldForWifi = false,
-  }) : attemptId = attemptId ?? const Uuid().v4();
-
-  double get receivedMb => receivedBytes / 1048576;
-  double? get totalMb => totalBytes == null ? null : totalBytes! / 1048576;
-
-  /// What `If-Range` accepts: an entity tag first, the date only as a fallback.
-  String? get validator => etag ?? lastModified;
-
-  DownloadQueueItem copyWith({
-    int? receivedBytes,
-    int? totalBytes,
-    double? speedMbPerSec,
-    DownloadStatus? status,
-    String? error,
-    String? savedPath,
-    String? savedUri,
-    String? etag,
-    String? lastModified,
-    bool? heldForWifi,
-    bool clearError = false,
-  }) => DownloadQueueItem(
-    attemptId: attemptId,
-    fileName: fileName,
-    url: url,
-    isVideo: isVideo,
-    receivedBytes: receivedBytes ?? this.receivedBytes,
-    totalBytes: totalBytes ?? this.totalBytes,
-    speedMbPerSec: speedMbPerSec ?? this.speedMbPerSec,
-    status: status ?? this.status,
-    error: clearError ? null : (error ?? this.error),
-    savedPath: savedPath ?? this.savedPath,
-    savedUri: savedUri ?? this.savedUri,
-    etag: etag ?? this.etag,
-    lastModified: lastModified ?? this.lastModified,
-    heldForWifi: heldForWifi ?? this.heldForWifi,
-  );
-
-  Map<String, dynamic> toJson() => {
-    'attemptId': attemptId,
-    'fileName': fileName,
-    'url': url,
-    'isVideo': isVideo,
-    'receivedBytes': receivedBytes,
-    'totalBytes': totalBytes,
-    'status': status.name,
-    'error': error,
-    'savedPath': savedPath,
-    'savedUri': savedUri,
-    'etag': etag,
-    'lastModified': lastModified,
-    'heldForWifi': heldForWifi,
-  };
-
-  factory DownloadQueueItem.fromJson(Map<String, dynamic> json) {
-    final rawPath = json['savedPath'] as String?;
-    final rawUri = json['savedUri'] as String?;
-    final uriFromOldPath = rawPath?.startsWith('content://') == true
-        ? rawPath
-        : null;
-    return DownloadQueueItem(
-      attemptId: (json['attemptId'] as String?)?.isNotEmpty == true
-          ? json['attemptId'] as String
-          : null,
-      fileName: json['fileName'] as String? ?? '',
-      url: json['url'] as String? ?? '',
-      isVideo: json['isVideo'] as bool? ?? false,
-      receivedBytes: json['receivedBytes'] as int? ?? 0,
-      totalBytes: json['totalBytes'] as int?,
-      status: DownloadStatus.values.firstWhere(
-        (s) => s.name == json['status'],
-        orElse: () => DownloadStatus.error,
-      ),
-      error: json['error'] as String?,
-      savedPath:
-          rawPath != null &&
-              !rawPath.startsWith('content://') &&
-              !rawPath.startsWith('/document/')
-          ? rawPath
-          : null,
-      savedUri: rawUri?.startsWith('content://') == true
-          ? rawUri
-          : uriFromOldPath,
-      etag: json['etag'] as String?,
-      lastModified: json['lastModified'] as String?,
-      heldForWifi: json['heldForWifi'] as bool? ?? false,
-    );
-  }
-}
-
-/// What a new download request would duplicate in the queue.
-enum DownloadDuplicate { none, active, failed, finished }
+part 'downloads_queue_item.dart';
+part 'downloads_model_ledger.dart';
+part 'downloads_model_queue.dart';
+part 'downloads_model_transfer.dart';
 
 /// The process-wide downloads store: live queue plus persisted history. Fed by
 /// the streamed download runtime, saved to a JSON ledger in the app's support
@@ -167,38 +32,14 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   @visibleForTesting
   static Directory? debugDirectoryOverride;
 
-  bool _loaded = false;
-  Future<void>? _writeInFlight;
-  Future<void>? _worker;
-  bool _serviceUnavailable = false;
-  bool _dirty = false;
-  int _lastSaveAt = 0;
+  bool get serviceUnavailable => _serviceUnavailable;
 
-  /// Finished rows kept in the ledger; older ones are pruned on the next
-  /// enqueue so the history cannot grow forever.
-  static const _maxFinishedHistory = 50;
-
-  // Each running download leaves its abort hook here; the queue screen is able
-  // to pull it without owning the HTTP machinery.
-  final Map<String, void Function()> _cancelHooks = {};
-  final Set<String> _cancelled = {};
-  final Set<String> _paused = {};
-  final Map<String, String> _cancelledNames = {};
-
-  // Hooks fired when a download lands at its destination: the Downloaded tab
-  // re-scans the library folder through these.
-  final Map<String, void Function()> _doneListeners = {};
+  void markServiceUnavailable() => _serviceUnavailable = true;
 
   void addDoneListener(String key, void Function() listener) =>
       _doneListeners[key] = listener;
 
   void removeDoneListener(String key) => _doneListeners.remove(key);
-
-  Future<File> _ledgerFile() async {
-    final dir =
-        debugDirectoryOverride ?? await getApplicationSupportDirectory();
-    return File(p.join(dir.path, 'downloads.json'));
-  }
 
   /// Loads the persisted history once per process. Entries that were waiting
   /// or running mean the app died mid-download (or was force-closed): they come
@@ -248,59 +89,18 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
           // One damaged row must not discard the rest of a valid queue.
         }
       }
-      update(items, force: true);
-      if (needsSave) await _save(force: true);
+      final pruned = _pruneFinished(items);
+      update(pruned, force: true);
+      if (needsSave) await saveLedger(pruned, force: true);
     } catch (e) {
       debugPrint('DownloadsModel load failed: $e');
     }
   }
 
-  Future<void> _save({bool force = false}) async {
-    // Progress updates arrive several times a second; status changes are
-    // forced. The throttle only applies to progress, never to serialization.
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (!force && now - _lastSaveAt < 1500) return;
-    _lastSaveAt = now;
-
-    if (_writeInFlight != null) {
-      // A write is already running: mark the state dirty so that loop writes
-      // again. Dropping this call was how markDone/cancel/pause were lost.
-      _dirty = true;
-      return;
-    }
-
-    _writeInFlight = _writeLoop();
-    try {
-      await _writeInFlight;
-      // Close the window between the loop's last dirty check and this clear.
-      while (_dirty) {
-        _dirty = false;
-        await _writeLoop();
-      }
-    } finally {
-      _writeInFlight = null;
-    }
-  }
-
-  Future<void> _writeLoop() async {
-    do {
-      _dirty = false;
-      try {
-        final file = await _ledgerFile();
-        await writeAtomically(
-          file,
-          jsonEncode(state.map((e) => e.toJson()).toList()),
-        );
-      } catch (e) {
-        debugPrint('DownloadsModel save failed: $e');
-      }
-    } while (_dirty);
-  }
-
   /// Waits for a forced save, including a write that was already in flight.
   Future<void> flush() async {
     while (true) {
-      await _save(force: true);
+      await saveLedger(state, force: true);
       final inFlight = _writeInFlight;
       if (inFlight == null) return;
       await inFlight;
@@ -309,10 +109,6 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
 
   @visibleForTesting
   Future<void> saveNow() => flush();
-
-  bool get serviceUnavailable => _serviceUnavailable;
-
-  void markServiceUnavailable() => _serviceUnavailable = true;
 
   void register(String fileName, String url, bool isVideo) {
     _serviceUnavailable = false;
@@ -330,19 +126,14 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
       status: DownloadStatus.queued,
     );
     existing.add(item);
-    _pruneFinished(existing);
-    update(existing, force: true);
-    _save(force: true);
+    final pruned = _pruneFinished(existing);
+    update(pruned, force: true);
+    saveLedger(pruned, force: true);
   }
 
   /// The next transfer the worker should run: the first waiting entry, i.e.
   /// the topmost one in the queue screen.
-  DownloadQueueItem? get nextQueued {
-    for (final item in state) {
-      if (item.status == DownloadStatus.queued) return item;
-    }
-    return null;
-  }
+  DownloadQueueItem? get nextQueued => _nextQueued(state);
 
   /// Moves an entry to another position (drag & drop); waiting entries then run
   /// in their new order.
@@ -351,53 +142,22 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   /// already counted after the source row has been taken out, so there is no
   /// "shift down" adjustment to make here.
   void moveItem(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= state.length) return;
-
-    final updated = List.of(state);
-    final item = updated.removeAt(oldIndex);
-    updated.insert(newIndex.clamp(0, updated.length), item);
+    final updated = _moveItem(state, oldIndex, newIndex);
+    if (identical(updated, state)) return;
     update(updated, force: true);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
-  /// Bounds the finished history so the ledger stays small and startup fast:
-  /// at most [_maxFinishedHistory] done rows, newest first.
-  void _pruneFinished(List<DownloadQueueItem> items) {
-    var finished = items
-        .where((item) => item.status == DownloadStatus.done)
-        .length;
-    if (finished <= _maxFinishedHistory) return;
-
-    items.removeWhere((item) {
-      if (item.status != DownloadStatus.done ||
-          finished <= _maxFinishedHistory) {
-        return false;
-      }
-      finished--;
-      return true;
-    });
-  }
-
-  bool contains(String fileName) =>
-      state.any((item) => item.fileName == fileName);
+  bool contains(String fileName) => _contains(state, fileName);
 
   /// The live entry for [fileName], or null when it is not in the queue.
-  DownloadQueueItem? itemFor(String fileName) {
-    final index = _indexOf(fileName);
-    return index < 0 ? null : state[index];
-  }
+  DownloadQueueItem? itemFor(String fileName) => _itemFor(state, fileName);
 
   /// The live entry for a media [url], or null. X serves each rendition from
   /// its own URL but often keeps the same basename across them, and the same
   /// clip can be requested under a different display name, so a duplicate
   /// check cannot rely on the file name alone.
-  DownloadQueueItem? itemForUrl(String url) {
-    if (url.isEmpty) return null;
-    for (final item in state) {
-      if (item.url == url) return item;
-    }
-    return null;
-  }
+  DownloadQueueItem? itemForUrl(String url) => _itemForUrl(state, url);
 
   /// What a request for [url] saved as [fileName] would duplicate:
   /// - active: a transfer with the same URL or file name waits, runs or is paused,
@@ -406,73 +166,32 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   ///
   /// A matching name with a different URL is not a duplicate: the old row is
   /// history (or a stale failure) and the new request replaces it.
-  DownloadDuplicate duplicateOf({required String fileName, required String url}) {
-    final existing = itemForUrl(url) ?? itemFor(fileName);
-    if (existing == null) return DownloadDuplicate.none;
-    final sameUrl = existing.url == url;
-    return switch (existing.status) {
-      DownloadStatus.queued ||
-      DownloadStatus.running ||
-      DownloadStatus.paused => DownloadDuplicate.active,
-      DownloadStatus.error => sameUrl
-          ? DownloadDuplicate.failed
-          : DownloadDuplicate.none,
-      DownloadStatus.done => sameUrl
-          ? DownloadDuplicate.finished
-          : DownloadDuplicate.none,
-    };
-  }
+  DownloadDuplicate duplicateOf({required String fileName, required String url}) =>
+      _duplicateOf(state: state, fileName: fileName, url: url);
 
   /// True while the entry waits, runs or is held — re-requesting a download
   /// for such a file must not start a second transfer.
-  bool isActive(String fileName) {
-    final item = itemFor(fileName);
-    return item != null &&
-        (item.status == DownloadStatus.queued ||
-            item.status == DownloadStatus.running ||
-            item.status == DownloadStatus.paused);
-  }
+  bool isActive(String fileName) => _isActive(state, fileName);
 
   /// Test hook: drops the in-memory queue (the on-disk ledger is untouched).
   @visibleForTesting
   void resetForTests() {
-    _cancelHooks.clear();
-    _cancelled.clear();
-    _paused.clear();
-    _cancelledNames.clear();
-    _doneListeners.clear();
-    _writeInFlight = null;
-    _worker = null;
-    _serviceUnavailable = false;
-    _dirty = false;
-    _lastSaveAt = 0;
-    _loaded = false;
+    clearTransientMaps();
     update([], force: true);
   }
 
-  int _indexOf(String fileName, {String? attemptId}) => state.indexWhere(
-    (item) =>
-        item.fileName == fileName &&
-        (attemptId == null || item.attemptId == attemptId),
-  );
-
-  DownloadQueueItem? itemForAttempt(String attemptId) {
-    final index = state.indexWhere((item) => item.attemptId == attemptId);
-    return index < 0 ? null : state[index];
-  }
+  DownloadQueueItem? itemForAttempt(String attemptId) =>
+      _itemForAttempt(state, attemptId);
 
   bool isAttemptCurrent(String fileName, String attemptId) =>
-      _indexOf(fileName, attemptId: attemptId) >= 0;
+      _isAttemptCurrent(state, fileName, attemptId);
 
   void attachCancel(
     String fileName,
     void Function() abort, {
     String? attemptId,
-  }) {
-    final index = _indexOf(fileName, attemptId: attemptId);
-    if (index < 0) return;
-    _cancelHooks[state[index].attemptId] = abort;
-  }
+  }) =>
+      _attachCancel(state, fileName, abort, attemptId: attemptId);
 
   void progress(
     String fileName,
@@ -481,24 +200,17 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     double speedBytesPerSec, {
     String? attemptId,
   }) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
     final id = state[index].attemptId;
     if (_cancelled.contains(id) || _paused.contains(id)) return;
 
-    final updated = [
-      for (final item in state)
-        item.attemptId == id
-            ? item.copyWith(
-                receivedBytes: receivedBytes,
-                totalBytes: totalBytes,
-                speedMbPerSec: speedBytesPerSec / 1048576,
-              )
-            : item,
-    ];
+    final updated = _progress(state, fileName, receivedBytes, totalBytes,
+        speedBytesPerSec, attemptId: attemptId);
+    if (identical(updated, state)) return;
     update(updated, force: true);
     DownloadsModel._pumpNotification(updated[index]);
-    _save();
+    saveLedger(updated);
   }
 
   /// Records the bytes actually flushed to disk after the sink closed. Unlike
@@ -510,21 +222,14 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     int? totalBytes, {
     String? attemptId,
   }) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0 || _cancelled.contains(state[index].attemptId)) return;
-    final id = state[index].attemptId;
 
-    final updated = [
-      for (final item in state)
-        item.attemptId == id
-            ? item.copyWith(
-                receivedBytes: receivedBytes,
-                totalBytes: totalBytes,
-              )
-            : item,
-    ];
+    final updated = _recordBytes(state, fileName, receivedBytes, totalBytes,
+        attemptId: attemptId);
+    if (identical(updated, state)) return;
     update(updated, force: true);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   /// Remembers what the remote object is, so a resume can send `If-Range`.
@@ -539,36 +244,19 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
         (lastModified == null || lastModified.isEmpty)) {
       return;
     }
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
-    final id = state[index].attemptId;
 
-    final updated = [
-      for (final item in state)
-        item.attemptId == id
-            ? item.copyWith(
-                etag: etag == null || etag.isEmpty ? null : etag,
-                lastModified: lastModified == null || lastModified.isEmpty
-                    ? null
-                    : lastModified,
-              )
-            : item,
-    ];
+    final updated = _setValidator(state, fileName,
+        etag: etag, lastModified: lastModified, attemptId: attemptId);
+    if (identical(updated, state)) return;
     update(updated);
-    _save();
+    saveLedger(updated);
   }
 
   /// Seed for a resumed download: the bytes already on disk in the temp file.
-  int resumeOffsetFor(String fileName, {String? attemptId}) {
-    for (final item in state) {
-      if (item.fileName == fileName &&
-          (attemptId == null || item.attemptId == attemptId) &&
-          item.status == DownloadStatus.running) {
-        return item.receivedBytes;
-      }
-    }
-    return 0;
-  }
+  int resumeOffsetFor(String fileName, {String? attemptId}) =>
+      _resumeOffsetFor(state, fileName, attemptId: attemptId);
 
   bool isCancelled(String fileName, {String? attemptId}) => attemptId != null
       ? _cancelled.contains(attemptId)
@@ -642,18 +330,12 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
   /// [heldForWifi] marks an automatic pause by the network policy: the entry
   /// then comes back by itself when Wi-Fi returns (or after a restart). A
   /// manual pause clears the mark, so it stays paused until the user asks.
-  ///
-  /// [_paused] is set *before* the abort hook runs, because the hook is only
-  /// attached once [_downloadToTemp] has done its first awaits (a temporary
-  /// directory, the cache lookup). Pausing in that window used to find no hook,
-  /// so nothing aborted the socket: the entry showed "paused" and stopped
-  /// updating while bytes kept flowing until the next pause or cancel.
   Future<void> pause(
     String fileName, {
     String? attemptId,
     bool heldForWifi = false,
   }) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return Future<void>.value();
     final id = state[index].attemptId;
 
@@ -672,14 +354,14 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     ];
     update(updated, force: true);
     DownloadsModel._pumpNotification(updated[index]);
-    return _save(force: true);
+    return saveLedger(updated, force: true);
   }
 
   /// Hands the next turn to a waiting entry: it becomes the one running
   /// download (its partial bytes are kept for a resume). False when the entry
   /// was removed while it waited, so the worker can stop before writing.
   Future<bool> startRunning(String fileName, {String? attemptId}) async {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return false;
     final id = state[index].attemptId;
     if (state[index].status == DownloadStatus.paused) return false;
@@ -699,7 +381,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     ];
     update(updated, force: true);
     try {
-      await _pumpStart(updated[index]);
+      await DownloadsModel._pumpStart(updated[index]);
     } catch (_) {
       _serviceUnavailable = true;
       await pause(fileName, attemptId: id);
@@ -707,14 +389,14 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
       await saveNow();
       return false;
     }
-    _save(force: true);
+    saveLedger(updated, force: true);
     return true;
   }
 
   /// Puts a failed or paused entry back at the waiting line (a retry/resume
   /// goes through the same one-at-a-time queue).
   void requeue(String fileName, {String? attemptId}) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
     _serviceUnavailable = false;
     final id = state[index].attemptId;
@@ -733,7 +415,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
             : item,
     ];
     update(updated, force: true);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   /// Brings back every entry parked because the network was metered (the
@@ -752,7 +434,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
             : item,
     ];
     update(updated, force: true);
-    await _save(force: true);
+    await saveLedger(updated, force: true);
   }
 
   /// Rewrites the paths of finished entries after the library moved. The
@@ -793,7 +475,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     }
     if (!changed) return;
     update(updated);
-    await _save(force: true);
+    await saveLedger(updated, force: true);
   }
 
   void markDone(
@@ -802,7 +484,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     String? savedUri,
     String? attemptId,
   }) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
     final id = state[index].attemptId;
     _cancelHooks.remove(id);
@@ -827,13 +509,13 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
         listener();
       } catch (_) {}
     }
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   /// A download failed: keep the entry (and its partial bytes) so the queue
   /// screen can retry it, possibly resuming.
   void fail(String fileName, {String? error, String? attemptId}) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
     final id = state[index].attemptId;
     _cancelHooks.remove(id);
@@ -847,13 +529,13 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     ];
     update(updated, force: true);
     DownloadsModel._pumpNotification(updated[index]);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   /// User-initiated abort from the queue screen: the entry and its partial
   /// bytes go away entirely.
   void cancel(String fileName, {String? attemptId}) {
-    final index = _indexOf(fileName, attemptId: attemptId);
+    final index = _indexOf(state, fileName, attemptId: attemptId);
     if (index < 0) return;
     final id = state[index].attemptId;
     _cancelled.add(id);
@@ -864,7 +546,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
     final updated = state.where((item) => item.attemptId != id).toList();
     update(updated, force: true);
     DownloadsModel._clearIfIdle(updated);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   void remove(String fileName, {String? attemptId}) {
@@ -884,7 +566,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
         .toList();
     update(updated, force: true);
     DownloadsModel._clearIfIdle(updated);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   void clearFinished() {
@@ -892,7 +574,7 @@ class DownloadsModel extends Store<List<DownloadQueueItem>> {
         .where((item) => item.status != DownloadStatus.done)
         .toList();
     update(updated, force: true);
-    _save(force: true);
+    saveLedger(updated, force: true);
   }
 
   /// The worker has drained the queue: with nothing running or waiting the

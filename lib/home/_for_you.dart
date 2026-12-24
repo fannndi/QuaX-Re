@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quax/client/client.dart';
 import 'package:quax/generated/l10n.dart';
+import 'package:quax/home/home_seen_ids.dart';
 import 'package:quax/tweet/paginated_tweet_list.dart';
 import 'package:quax/tweet/tweet_context_scope.dart';
 import 'package:quax/tweet/tweet_load_counter.dart';
@@ -38,9 +39,7 @@ class _ForYouTweetsState extends State<ForYouTweets>
   Future<TweetPageResult> _loadTweets(String? cursor) async {
     // A refresh tells X what is already on screen, so the ranked feed answers
     // with different posts instead of the same launch slice.
-    final seen = cursor == null
-        ? widget.feed.items?.take(30).map((chain) => chain.id).toList()
-        : null;
+    final seen = cursor == null ? seenTweetIdsFor(widget.feed.items) : null;
 
     final result = await Twitter.getTimelineTweets(
       _username,
@@ -57,7 +56,7 @@ class _ForYouTweetsState extends State<ForYouTweets>
       // One greppable line per fetch: a rotated endpoint answers 404 (logged
       // by the client) and a stale ranked slice answers an unchanged page.
       debugPrint(
-        'QuaX foryou entries=${result.chains.length} cursor=${result.cursorBottom ?? '-'}',
+        'QuaX foryou entries=${result.chains.length} seen=${seen?.length ?? 0} cursor=${result.cursorBottom ?? '-'}',
       );
     }
     if (mounted) {

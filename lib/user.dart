@@ -160,7 +160,9 @@ class UserWithExtra extends User {
       'protected': json['privacy']?['protected'],
       'verified': json['verification']?['verified'],
       'verified_type': json['verification']?['verified_type'],
-      'is_blue_verified': json['is_blue_verified'],
+      'is_blue_verified':
+          json['verification']?['is_blue_verified'] ??
+          json['is_blue_verified'],
       'followers_count': json['relationship_counts']?['followers'],
       'friends_count': json['relationship_counts']?['following'],
       'favorites_count': json['action_counts']?['favorites_count'],
@@ -168,7 +170,9 @@ class UserWithExtra extends User {
       'profile_banner_url': _text(json['banner']?['image_url']),
       'profile_image_url_https': avatar,
       'possibly_sensitive': json['possibly_sensitive'],
-      'followed_by_viewer': json['legacy']?['relationship_perspectives']?['following'],
+      'followed_by_viewer':
+          json['relationship_perspectives']?['following'] ??
+          json['legacy']?['relationship_perspectives']?['following'],
       'default_profile_image': avatar?.contains('default_profile_images'),
     };
     modern.removeWhere((_, value) => value == null);

@@ -270,6 +270,79 @@ void main() {
       );
     });
 
+    test('Should keep posts from a home-conversation module and skip promoted items', () {
+      final chains = createTweets([
+        payload({
+          'entryId': 'home-conversation-2',
+          'content': {
+            'items': [
+              {
+                'entryId': 'tweet-1',
+                'item': {
+                  'itemContent': {
+                    'itemType': 'TimelineTweet',
+                    'tweet_results': {
+                      'result': {
+                        'rest_id': '1',
+                        'legacy': {'id_str': '1'},
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                'entryId': 'promoted-tweet-9',
+                'item': {
+                  'itemContent': {
+                    'itemType': 'TimelineTweet',
+                    'promotedMetadata': {},
+                    'tweet_results': {
+                      'result': {
+                        'rest_id': '9',
+                        'legacy': {},
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                'entryId': 'tweet-2',
+                'item': {
+                  'itemContent': {
+                    'itemType': 'TimelineTweet',
+                    'tweet_results': {
+                      'result': {
+                        'rest_id': '2',
+                        'legacy': {'id_str': '2'},
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        }),
+      ]);
+
+      expect(
+        chains,
+        hasLength(1),
+        reason:
+            'Following groups posts under home-conversation modules; dropping the entry '
+            'removes whole clusters from the chronological feed',
+      );
+      expect(
+        chains.single.id,
+        '2',
+        reason: 'The module id keeps the conversation id from its entryId',
+      );
+      expect(
+        chains.single.tweets.map((tweet) => tweet.idStr).toList(),
+        ['1', '2'],
+        reason: 'Module tweets must be kept in order and promoted items excluded',
+      );
+    });
+
     test('Should keep a tweet whose quoted tweet is unavailable', () {
       final chains = createTweets([
         payload({
@@ -634,5 +707,105 @@ void main() {
         );
       },
     );
+  });
+
+  group('new snake_case home schema', () {
+    test('Should parse entry_id, item_content and modern tweet fields', () {
+      final status = createTimelineChains(
+        payload({
+          'data': {
+            'home': {
+              'home_timeline_urt': {
+                'instructions': [
+                  {
+                    '__typename': 'TimelineAddEntries',
+                    'entries': [
+                      {
+                        'entry_id': 'tweet-1',
+                        'content': {
+                          '__typename': 'TimelineTimelineItem',
+                          'item_content': {
+                            'itemType': 'TimelineTweet',
+                            'tweet_results': {
+                              'result': {
+                                '__typename': 'Tweet',
+                                'rest_id': '1',
+                                'core': {
+                                  'user_results': {
+                                    'result': {
+                                      'rest_id': 'u1',
+                                      'core': {
+                                        'screen_name': 'alice',
+                                        'name': 'Alice',
+                                      },
+                                    },
+                                  },
+                                },
+                                'details': {
+                                  'full_text': 'hello snake',
+                                  'created_at_ms': 1766000000000,
+                                  'display_text_range': [0, 11],
+                                  'hashtag_entities': [],
+                                  'cashtag_entities': [],
+                                },
+                                'counts': {'favorite_count': 5},
+                                'legacy': {'lang': 'en'},
+                                'media_entities2': [
+                                  {
+                                    'id_str': 'm1',
+                                    'media_url_https': 'https://img/m.jpg',
+                                    'expanded_url': 'https://x.com/a/status/1/photo/1',
+                                    'type': 'photo',
+                                    'indices': [0, 1],
+                                    'original_info': {'width': 10, 'height': 20},
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        'entry_id': 'cursor-bottom-1',
+                        'content': {
+                          '__typename': 'TimelineTimelineCursor',
+                          'cursor_type': 'Bottom',
+                          'value': 'CUR',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+        'tweet',
+        const [],
+        false,
+      );
+
+      final tweet = status.chains.single.tweets.single;
+      expect(
+        tweet.fullText,
+        'hello snake',
+        reason: 'Modern details.full_text must reach the tweet card',
+      );
+      expect(
+        tweet.user?.screenName,
+        'alice',
+        reason: 'Modern core.user_results must resolve the author',
+      );
+      expect(
+        tweet.extendedEntities?.media?.single.sizes?.large?.w,
+        10,
+        reason: 'media_entities2 must map into the legacy media shape the UI reads',
+      );
+      expect(
+        status.cursorBottom,
+        'CUR',
+        reason: 'Snake-case cursor entries must still paginate',
+      );
+    });
   });
 }

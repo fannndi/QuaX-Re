@@ -11,6 +11,153 @@ int? parseIntLike(dynamic value) {
   return null;
 }
 
+Map<String, dynamic>? _mapOf(dynamic value) =>
+    value is Map ? Map<String, dynamic>.from(value) : null;
+
+/// Adapts X's 2026-12 tweet result shape (details/counts/perspective/
+/// media_entities2/mention_entities/url_entities) to the legacy field map
+/// [TweetWithCard.fromData] reads. Legacy fixture shapes never reach this.
+Map<String, dynamic> _normalizeModernLegacy(Map<String, dynamic> result) {
+  final legacy = _mapOf(result['legacy']) ?? <String, dynamic>{};
+  final details = _mapOf(result['details']);
+  if (details != null) {
+    legacy['full_text'] = details['full_text'] ?? legacy['full_text'];
+    legacy['display_text_range'] =
+        details['display_text_range'] ?? legacy['display_text_range'];
+    final createdMs = parseIntLike(details['created_at_ms']);
+    if (createdMs != null) {
+      legacy['created_at'] = DateTime.fromMillisecondsSinceEpoch(
+        createdMs,
+        isUtc: true,
+      ).toIso8601String();
+    }
+    final entities = _modernEntities(result, details);
+    legacy['entities'] = entities;
+    final media = entities['media'];
+    if (media is List && media.isNotEmpty) {
+      legacy['extended_entities'] = {'media': media};
+    }
+  }
+
+  final counts = _mapOf(result['counts']);
+  if (counts != null) {
+    legacy['favorite_count'] = counts['favorite_count'];
+    legacy['reply_count'] = counts['reply_count'];
+    legacy['retweet_count'] = counts['retweet_count'];
+    legacy['quote_count'] = counts['quote_count'];
+  }
+  final perspective = _mapOf(result['perspective']);
+  if (perspective != null) {
+    legacy['favorited'] = perspective['favorited'];
+    legacy['retweeted'] = perspective['retweeted'];
+  }
+  legacy['id_str'] = result['rest_id'] ?? legacy['id_str'];
+  return legacy;
+}
+
+Map<String, dynamic> _modernEntities(
+  Map<String, dynamic> result,
+  Map<String, dynamic> details,
+) {
+  final media = _mapsOf(result['media_entities2'])
+      .map(_modernMedia)
+      .toList();
+  final symbols = _mapsOf(
+    details['cashtag_entities'] ?? result['cashtag_attachments'],
+  );
+  return {
+    'hashtags': _mapsOf(details['hashtag_entities'])
+        .map((e) => {'text': e['text'], 'indices': e['indices']})
+        .toList(),
+    'symbols': symbols
+        .map(
+          (e) => {
+            'text': e['text'] ?? e['cashtag'] ?? e['symbol'],
+            'indices': e['indices'],
+          },
+        )
+        .toList(),
+    'urls': _mapsOf(result['url_entities'])
+        .map(
+          (e) => {
+            'display_url': e['display_url'],
+            'expanded_url': e['expanded_url'],
+            'url': e['url'],
+            'indices': e['indices'],
+          },
+        )
+        .toList(),
+    'user_mentions': _mapsOf(result['mention_entities'])
+        .map(
+          (e) => {
+            'id_str': e['id_str'],
+            'screen_name': e['screen_name'],
+            'name': e['name'],
+            'indices': e['indices'],
+          },
+        )
+        .toList(),
+    if (media.isNotEmpty) 'media': media,
+  };
+}
+
+Map<String, dynamic> _modernMedia(Map<String, dynamic> raw) {
+  final original = _mapOf(raw['original_info']);
+  final width = parseIntLike(original?['width']);
+  final height = parseIntLike(original?['height']);
+  final videoInfo = _mapOf(raw['video_info']);
+  final additionalInfo = _mapOf(raw['additional_media_info']);
+  final sizes = _modernSizes(width, height);
+
+  return {
+    'display_url': raw['display_url'] ?? raw['expanded_url'],
+    'expanded_url': raw['expanded_url'],
+    'id_str': raw['id_str'],
+    'indices': raw['indices'],
+    'media_url': raw['media_url_https'],
+    'media_url_https': raw['media_url_https'],
+    'sizes': ?sizes,
+    if (raw['source_status_id_str'] != null)
+      'source_status_id_str': raw['source_status_id_str'],
+    'type': raw['type'],
+    'url': raw['url'] ?? raw['expanded_url'],
+    if (videoInfo != null)
+      'video_info': _modernVideoInfo(videoInfo, width, height),
+    'additional_media_info': ?additionalInfo,
+  };
+}
+
+Map<String, dynamic>? _modernSizes(int? width, int? height) {
+  if (width == null || height == null || width <= 0 || height <= 0) {
+    return null;
+  }
+  final size = {'w': width, 'h': height, 'resize': 'fit'};
+  return {'large': size, 'medium': size, 'small': size, 'thumb': size};
+}
+
+Map<String, dynamic> _modernVideoInfo(
+  Map<String, dynamic> info,
+  int? width,
+  int? height,
+) {
+  final variants = _mapsOf(info['variants'])
+      .map(
+        (v) => {
+          if (v['bitrate'] != null) 'bitrate': parseIntLike(v['bitrate']),
+          'content_type': v['content_type'],
+          'url': v['url'],
+        },
+      )
+      .toList();
+  return {
+    if (width != null && height != null && width > 0 && height > 0)
+      'aspect_ratio': [width, height],
+    if (info['duration_millis'] != null)
+      'duration_millis': parseIntLike(info['duration_millis']),
+    'variants': variants,
+  };
+}
+
 class TweetWithCard extends Tweet {
   String? noteText;
   Entities? noteEntities;
@@ -123,19 +270,25 @@ class TweetWithCard extends Tweet {
     dynamic user;
 
     if (result['tweet'] != null) {
-      result = result['tweet']!;
-    } else {
-      // Wrapped: the nested result is what the recursion reads, and it only
-      // counts as a retweet when the whole chain down to it is present.
-      final legacy = result['legacy'];
-      final nested = legacy is Map ? legacy['retweeted_status_result'] : null;
-      final retweeted = nested is Map ? nested['result'] : null;
-      if (retweeted != null) {
-        retweetedStatus = _parseTweet(retweeted);
-      }
+      result = _mapOf(result['tweet'])!;
     }
 
-    final quotedResult = result['quoted_status_result'];
+    // The nested result is what the recursion reads; X renamed the key from
+    // singular to plural in the 2026-12 schema.
+    final legacy = _mapOf(result['legacy']);
+    final nested =
+        legacy?['retweeted_status_result'] ??
+        legacy?['retweeted_status_results'];
+    final retweeted = nested is Map ? nested['result'] : null;
+    if (retweeted != null) {
+      retweetedStatus = _parseTweet(retweeted);
+    }
+
+    final quotedResult =
+        result['quoted_status_result'] ??
+        result['quoted_status_results'] ??
+        legacy?['quoted_status_result'] ??
+        legacy?['quoted_status_results'];
     if (quotedResult is Map && quotedResult['result'] != null) {
       // tweets that limit who can reply (TweetWithVisibilityResults) are wrapped in another layer
       final inner = quotedResult['result'];
@@ -172,8 +325,11 @@ class TweetWithCard extends Tweet {
       return TweetWithCard.tombstone(result);
     }
 
+    final legacyData = result['details'] is Map
+        ? _normalizeModernLegacy(result)
+        : result['legacy'] as Map<String, dynamic>;
     var tweet = TweetWithCard.fromData(
-      result['legacy'],
+      legacyData,
       noteText,
       noteEntities,
       user,
@@ -302,8 +458,8 @@ class TweetWithCard extends Tweet {
     tweet.text = e['text'] ?? e['full_text'] as String?;
     tweet.user = user;
 
-    if (tweet.user != null) {
-      tweet.user!.idStr = e['user_id_str'];
+    if (tweet.user != null && e['user_id_str'] is String) {
+      tweet.user!.idStr = e['user_id_str'] as String;
     }
 
     tweet.retweetedStatus = retweetedStatus;

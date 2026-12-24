@@ -94,7 +94,6 @@ const String bearerToken =
 // Account selection strategy: cooldowns and flagging thresholds.
 const Duration rateLimitFallback = Duration(minutes: 15);
 const Duration notFoundCooldown = Duration(hours: 6);
-const int notFoundThreshold = 3;
 
 const shareLinkBase = 'https://x.com';
 
@@ -133,14 +132,16 @@ const graphQlEndpoints = <String, GraphQlEndpoint>{
   'HomeTimeline': GraphQlEndpoint(
     operation: 'HomeTimeline',
     method: 'GET',
-    queryId: 'KmJCeZ__ef1fNos7tKN_fg',
+    queryId: 'FkuL11P0UCpzWfHneOc9cw',
     expectedRoot: ['data', 'home', 'home_timeline_urt'],
   ),
   'HomeLatestTimeline': GraphQlEndpoint(
-    operation: 'HomeLatestTimeline',
-    method: 'POST',
-    queryId: 'IVA5BUbeYPTrpYekQH7jiA',
-    expectedRoot: ['data', 'home', 'home_timeline_urt'],
+    operation: 'HomeLatestTimelineQuery',
+    method: 'GET',
+    queryId: 'R18v7AnGDBqeNiOnHove3Q',
+    // Newer responses nest it under home_latest_timeline; older fixtures keep
+    // it directly under home, and the parser accepts either shape.
+    expectedRoot: ['data', 'home'],
   ),
   'UserByRestId': GraphQlEndpoint(
     operation: 'UserByRestId',

@@ -665,7 +665,8 @@ void main() {
 
   group('GraphQL request contracts', () {
     String fixtureBody(String operation) {
-      final folder = operation == 'HomeLatestTimeline'
+      final folder = operation == 'HomeLatestTimeline' ||
+              operation == 'HomeLatestTimelineQuery'
           ? 'HomeTimeline'
           : operation;
       final directory = Directory('test/fixtures/$folder');
@@ -709,12 +710,26 @@ void main() {
           incrementTweetsCounter: () {},
         );
         await Twitter.searchTweets('quax', limit: 5);
+        await Twitter.getTimelineTweets(
+          'ForYou',
+          'profile',
+          count: 5,
+          seenTweetIds: ['101', '102'],
+          getTweetsCounter: () => 0,
+          incrementTweetsCounter: () {},
+        );
+        await Twitter.getHomeLatestTimeline(
+          count: 5,
+          seenTweetIds: ['201'],
+          getTweetsCounter: () => 0,
+          incrementTweetsCounter: () {},
+        );
 
         final home = requests[0];
         expect(
           home.method,
           'GET',
-          reason: 'The 2026-11 HomeTimeline contract is GET',
+          reason: 'The 2026-12-23 HomeTimeline contract is GET',
         );
         expect(home.uri.path, graphQlEndpoints['HomeTimeline']!.path);
         final homeVariables = jsonDecode(
@@ -725,25 +740,70 @@ void main() {
           isNot(contains('latestControlAvailable')),
           reason: 'X removed this stale variable from the home contract',
         );
-        final homeFeatures = jsonDecode(
-          home.uri.queryParameters['features']!,
-        ) as Map<String, dynamic>;
-        expect(homeFeatures['post_ctas_fetch_enabled'], isTrue);
-        expect(homeFeatures['x_elections_post_context_enabled'], isTrue);
-        expect(homeFeatures['responsive_web_made_on_x_label_enabled'], isFalse);
+        final providedKeys = homeVariables.keys
+            .where((key) => key.startsWith('__relay_internal__pv__'))
+            .toList();
+        expect(
+          providedKeys,
+          hasLength(15),
+          reason:
+              'The 2026-12-23 HomeTimeline persisted query requires all 15 Relay '
+              'provided variables or X answers 422 GRAPHQL_VALIDATION_FAILED',
+        );
+        expect(
+          homeVariables.keys,
+          unorderedEquals([
+            'count',
+            'requestContext',
+            ...providedKeys,
+          ]),
+          reason:
+              'The 2026-12-23 HomeTimeline persisted query declares count, '
+              'cursor, deviceStatus, requestContext, seenTweetIds, tag, topicIds',
+        );
+        expect(
+          homeVariables[
+              '__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider'],
+          isTrue,
+          reason: 'The app is sending an authenticated account request',
+        );
+        expect(
+          home.uri.queryParameters.containsKey('features'),
+          isFalse,
+          reason: 'x-web sends only variables for this persisted query',
+        );
+        expect(
+          home.uri.queryParameters.containsKey('fieldToggles'),
+          isFalse,
+          reason: 'x-web sends only variables for this persisted query',
+        );
 
         final latest = requests[1];
         expect(
           latest.method,
-          'POST',
-          reason: 'The 2026-11 HomeLatestTimeline contract is POST',
+          'GET',
+          reason: 'The 2026-12-23 HomeLatestTimelineQuery contract is GET',
         );
         expect(latest.uri.path, graphQlEndpoints['HomeLatestTimeline']!.path);
-        final latestBody = jsonDecode(latest.body!) as Map<String, dynamic>;
+        final latestVariables = jsonDecode(
+          latest.uri.queryParameters['variables']!,
+        ) as Map<String, dynamic>;
         expect(
-          (latestBody['variables'] as Map<String, dynamic>)['enableRanking'],
+          latestVariables['enableRanking'],
           isFalse,
           reason: 'Following must request the chronological feed, not ranking',
+        );
+        expect(
+          latestVariables.keys
+              .where((key) => key.startsWith('__relay_internal__pv__')),
+          hasLength(15),
+          reason:
+              'HomeLatestTimelineQuery shares the 15 Relay provided variables',
+        );
+        expect(
+          latestVariables,
+          isNot(contains('seenTweetIds')),
+          reason: 'A first page has nothing on screen to exclude yet',
         );
 
         final search = requests[2];
@@ -757,6 +817,47 @@ void main() {
               'Search count must be numeric in the current GraphQL contract',
         );
         expect(search.uri.path, graphQlEndpoints['SearchTimeline']!.path);
+
+        final homeRefresh = requests[3];
+        expect(
+          homeRefresh.method,
+          'POST',
+          reason: 'x-web switches HomeTimeline to POST when seenTweetIds is sent',
+        );
+        final homeRefreshVariables =
+            (jsonDecode(homeRefresh.body!) as Map<String, dynamic>)['variables']
+                as Map<String, dynamic>;
+        expect(
+          homeRefreshVariables['seenTweetIds'],
+          ['101', '102'],
+          reason: 'For You refresh must tell X which posts are already on screen',
+        );
+        expect(
+          homeRefreshVariables['requestContext'],
+          'launch',
+          reason: 'A refresh is a fresh launch page, not a cursor page',
+        );
+
+        final latestRefresh = requests[4];
+        expect(
+          latestRefresh.method,
+          'POST',
+          reason:
+              'x-web switches HomeLatestTimelineQuery to POST when seenTweetIds is sent',
+        );
+        final latestRefreshVariables =
+            (jsonDecode(latestRefresh.body!) as Map<String, dynamic>)['variables']
+                as Map<String, dynamic>;
+        expect(
+          latestRefreshVariables['seenTweetIds'],
+          ['201'],
+          reason: 'Following refresh must tell X which posts are already on screen',
+        );
+        expect(
+          latestRefreshVariables['enableRanking'],
+          isFalse,
+          reason: 'A Following refresh stays chronological',
+        );
       },
     );
     test(
