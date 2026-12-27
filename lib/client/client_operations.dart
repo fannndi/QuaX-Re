@@ -496,8 +496,10 @@ class Twitter {
   }
 
   /// Chronological "Following" home timeline, served by X's HomeLatestTimeline
-  /// endpoint. Its body has the same shape as HomeTimeline's
-  /// (data.home.home_timeline_urt.instructions), so the parsing is shared.
+  /// endpoint. Its body has the same shape as HomeTimeline's; newer responses
+  /// nest it under `data.home.home_latest_timeline.home_timeline_urt` while
+  /// older fixtures keep it under `data.home.home_timeline_urt`, and the
+  /// parser accepts both.
   /// X rotates queryIds at each deploy: this one is tracked by the community at
   /// https://github.com/fa0311/twitter-openapi — a 404 on this endpoint usually
   /// means it changed and the id below needs updating (capture the new one from

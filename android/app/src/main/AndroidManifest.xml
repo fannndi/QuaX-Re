@@ -6,9 +6,6 @@
     <!-- Lets the download queue notice a Wi-Fi/cellular switch and resume
          the transfer on the new network instead of waiting for a timeout. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Lets the download queue notice a Wi-Fi <-> mobile switch at once
-         instead of waiting for a dead socket to time out. -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Required for importing and exporting on older versions of Android (<=10);
          capped so newer devices are not asked for legacy storage access. -->

@@ -41,6 +41,18 @@ allow-listed headers, body. Fixtures the run did not reproduce are kept unless
 `--prune` is passed explicitly. Pruning is also skipped when any page fails or
 any scenario captures nothing.
 
+The captured fixtures (`Bookmarks`, `Followers`, `Following`, `HomeTimeline`,
+`Likes`, `SearchTimeline`, `TweetDetail`, `UserByScreenName`, `UserTweets`) are
+the parser-shape regression suite. Refresh operation contracts (`queryId`,
+method, operation name, variables and features in `lib/constants.dart` and
+`lib/client/client_operations.dart`) from a fresh capture when X rotates them;
+changing only the queryId is not enough. To check the live registry against X
+without recapturing, run:
+
+```bash
+QUAX_LIVE=1 fvm flutter test test/tool/endpoint_probe_test.dart
+```
+
 ## Focused capture
 
 `mini_capture.dart` records **one** URL from an already-running Chrome on debug port 9222 and

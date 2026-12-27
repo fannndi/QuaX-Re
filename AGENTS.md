@@ -10,8 +10,8 @@ trackers, everything local (SQLite `quax.db`), and reverse-engineered X API endp
 
 ## Commands
 
-The SDK is pinned in `.fvmrc` (Flutter 3.47.4) — use `fvm flutter` when fvm is available,
-otherwise the same-version system `flutter`.
+The SDK is pinned in `.fvmrc` (Flutter 3.50.4, Dart 3.14.4) — use `fvm flutter` when fvm is
+available, otherwise the same-version system `flutter`.
 
 ```bash
 fvm flutter pub get
@@ -32,6 +32,9 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-profile.apk   # emula
 that loads exactly one. The app is English-only on purpose: a single `lib/l10n/intl_en.arb`, no
 language picker, and no in-app translation of posts.
 
+The Android build pins AGP 9.3.1, Kotlin 2.4.20 and Gradle 9.5.0, with `compileSdk 37`,
+`targetSdk 36` and `ndkVersion = "30.0.16248370"` in `android/app/build.gradle`.
+
 `lib/generated/` is **not** in version control, so `intl_utils:generate` is not optional after a
 clone — without it nothing compiles. `flutter install` uninstalls first and wipes the local
 database (accounts, likes) — never use it. On Windows `generate_icons.py` cannot run (no native
@@ -43,9 +46,10 @@ signing config rather than letting AGP silently fall back to the debug key and c
 The check sits in the `release` block but Gradle configures **every** build type, so `debug` and
 `profile` builds are gated too. Provide `android/key.properties` (gitignored) or the `KEY_PATH`/
 `KEY_STORE_PASSWORD`/`KEY_PASSWORD`/`KEY_ALIAS` env vars once. The `profile` build type is
-declared explicitly and signs with `signingConfigs.release`, but is **not minified**: under AGP
-9.1.0 Flutter plugin subproject classes are not fed into R8 for a custom build type, so minifying
-`profile` produced an APK whose `GeneratedPluginRegistrant` registered no plugins. `--release` is
+declared explicitly and signs with `signingConfigs.release`, but is **not minified**: under AGP 9.x
+(currently 9.3.1) Flutter plugin subproject classes are not fed into R8 for a custom build type, so
+minifying `profile` produced an APK whose `GeneratedPluginRegistrant` registered no plugins.
+`--release` is
 the minified build that exercises the R8 rules in `proguard-rules.pro` — media3, the
 WorkManager/Room `WorkDatabase_Impl` (its reflective `<init>()` is otherwise stripped, crashing
 `androidx.startup` before Flutter starts), webview JS bridges and the plugin registrant. A missing
@@ -75,15 +79,15 @@ per request.
 | `app/` | App shell (`fritter_app.dart`), routing setup, theme, onboarding, privacy shield |
 | `catcher/` | Shared exception types (`HttpException`, account errors) |
 | `client/` | X API client wrappers, account selection/health, login webview, headers |
-| `database/` | SQLite repository (`repository.dart`) + entities + migrations |
-| `downloads/` | Download queue, native notification bridge, connectivity watcher, video cache |
+| `database/` | SQLite repository (`repository.dart` + `repository_constants.dart` + `repository_migrations_*.dart` parts) + entities |
+| `downloads/` | Download queue (`downloads_model.dart` + ledger/queue/transfer parts), native notification bridge, connectivity watcher, video cache |
 | `group/` | `GroupFeedShell` and `FeedRefreshController`: the app bar and refresh plumbing the home feed is wrapped in |
-| `home/` | Home screen with the For You / Following feed |
-| `library/` | Hidden media library with scan, thumbnails, external open and two storage modes (app-private or visible) |
+| `home/` | Home screen with the For You / Following feed, Home feed filters (`home_feed_filter.dart`) and refresh seen-id collection (`home_seen_ids.dart`) |
+| `library/` | Media library with scan, thumbnails, external open and two storage modes (hidden app-private or visible) |
 | `likes/` | Like tab: local likes, the account's likes, X bookmarks |
 | `profile/` | Profile header, tabs and media grid |
 | `search/` | Tweet and user search |
-| `settings/` | The single-page settings screen |
+| `settings/` | The single-page settings screen, library storage sheet and encrypted account backup/restore |
 | `tweet/` | Tweet cards, threads, media, video playback |
 | `ui/`, `utils/` | Shared widgets, errors, dates, paging, caches, downloads |
 | `video_feed/` | Full-screen vertical video feed: seed post, search/home paging, reel overlay and gestures |
@@ -103,8 +107,12 @@ by their indices content. It needs the network and is not part of `flutter test`
 
 GraphQL operation names, methods, query IDs and expected response roots live in `graphQlEndpoints`
 (`lib/constants.dart`). The client and `test/tool/endpoint_probe_test.dart` share that registry, and
-a parity test fails when an operation is missing from the probe. Update IDs, HTTP method, variables
-and feature flags together from a fresh capture; changing only the query ID is not enough.
+a parity test fails when an operation is missing from the probe. Update IDs, HTTP method, variables,
+Relay provider variables and feature flags together from a fresh capture; changing only the query ID
+is not enough. Both Home timelines send the Relay provider variables (`_homeProvidedVariables` in
+`client_operations.dart`) and switch to POST with `seenTweetIds` on refresh; `HomeLatestTimeline`
+uses operation `HomeLatestTimelineQuery`, and the parser accepts both the legacy
+`data.home.home_timeline_urt` and newer `data.home.home_latest_timeline.home_timeline_urt` layouts.
 
 Two things that check cannot tell you:
 
@@ -118,14 +126,20 @@ Two things that check cannot tell you:
   because it follows the hex digits the derivation happens to produce. Only a real request
   distinguishes them: **404** means the queryId moved, **403** means the key is wrong.
 
-The probe is guest-only by design. Seven of the eight operations need a session, so they are
-reported as skips; `tool/record/` is the harness that covers them, because it has a real session.
+The probe is guest-only by default: only `UserByScreenName` is `guestCapable`, and the other
+registered operations report as skips unless `QUAX_AUTHENTICATED=1` is also set
+(`QUAX_LIVE=1 QUAX_AUTHENTICATED=1` uses a session from the app database). `tool/record/` is the
+capture harness that records authenticated fixtures and response bodies.
 
-`client.dart` is the `Twitter` facade over `dart_twitter_api`. `_QuackerTwitterClient.fetch()`
-asks the pure `AccountSelector` (`account_selector.dart`) for a healthy account and retries on
-another on error. Health signals: rate limits (429) are per-endpoint and remembered in memory by
-`RateLimitTracker`; rejected sessions (401) are per-account, persisted (`recordAccountSuccess` in
-`accounts.dart`) and only influence ordering — the
+`lib/client/client.dart` is the library container; `client_operations.dart` owns the read-only
+`Twitter` facade, `client_transport.dart` owns `_QuackerTwitterClient` (request coalescing and the
+account retry loop), and parsing lives in `client_parsing_{core,profiles,timelines,isolate}.dart`.
+`_QuackerTwitterClient.fetch()` asks the pure `AccountSelector` (`account_selector.dart`) for a
+healthy account and retries on another on error. Health signals: rate limits (429) are
+per-endpoint and remembered in memory by `RateLimitTracker`; rejected sessions (401) are
+per-account, persisted by `recordAccountSuccess`/`recordAuthFailure` in
+`client_account_write.dart` (account state, health, import/export, session and active-account logic
+are split across the `client_account_*.dart` parts) and only influence ordering — the
 selector always falls back to flagged accounts, so errors surface from real responses, not flags.
 A 404 is treated as endpoint-level (a rotated queryId or deleted resource), never as an account
 fault — so it neither flags nor cools down an account. Stored session headers are decrypted only
@@ -137,18 +151,19 @@ Network-level failures never taint account health (one retry after 1s). Dedicate
 
 ### Database (`lib/database/`)
 
-`repository.dart` is the only SQLite access point. Schema changes **must** go through
-`sqflite_migration_plan` migrations — never ALTER tables outside one. Key entities: `LikedTweet`,
-`Account` (health columns). The `saved_tweet` and `saved_tweet_folder` tables have no entity or
-model: they stay in the schema only so an upgraded install never drops posts a previous build
-saved (`repository_test.dart` pins this). The subscription/group tables are likewise retained
-for upgrade compatibility only - no model or screen reads them.
+`repository.dart` (with its `repository_constants.dart` and `repository_migrations_*.dart` parts)
+is the only SQLite access point. Schema changes **must** go through `sqflite_migration_plan`
+migrations — never ALTER tables outside one. Key entities: `LikedTweet`, `Account` (health
+columns). The `saved_tweet` and `saved_tweet_folder` tables have no entity or model: they stay in
+the schema only so an upgraded install never drops posts a previous build saved
+(`repository_test.dart` pins this). The subscription/group tables are likewise retained for
+upgrade compatibility only - no model or screen reads them.
 
-Current schema version is in `Repository.migrate()` (`version: 34`); the test
+Current schema version is in `Repository.migrate()` (`repository.dart`, `version: 34`); the test
 `Should end at the newest schema version` pins it, so adding a step means bumping both.
 Column names that appear in more than one file (the migration, the entity, the query) are
-constants in `repository.dart` — `in_feed` had three spellings across three files and the
-wrong one worked, because SQLite compares identifiers case-insensitively.
+constants in `repository_constants.dart` — `in_feed` had three spellings across three files and
+the wrong one worked, because SQLite compares identifiers case-insensitively.
 
 Account session headers are encrypted at rest with an Android Keystore-backed AES-GCM key
 (`lib/client/session_crypto.dart`). Legacy plaintext rows remain readable and are re-encrypted
@@ -191,10 +206,21 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   the `notifications/` folder it lived in are gone, along with the subscription-group screens the
   old navbar reached (`c38b45c`) and the local subscription/group state layer. Do not look for
   them, and do not document them.
-- The Following tab uses `HomeLatestTimeline` (`getHomeLatestTimeline`). Its queryId is
-  community-tracked — on 404s update the constant or re-record with `tool/record/`.
+- The Following tab uses the `HomeLatestTimeline` registry entry (operation
+  `HomeLatestTimelineQuery`, `getHomeLatestTimeline`); For You uses `HomeTimeline`. Both send the
+  Relay provider variables the live web client requires and switch refresh to POST with up to 150
+  on-screen `seenTweetIds` (`home_seen_ids.dart`); do not send `seenTweetIds` on cursor pages. Its
+  queryId is community-tracked — on 404s update the operation name, queryId, variables and features
+  together from a fresh capture or `tool/record/`.
+- Home filters live in Settings > Posts (`optionHomeVideoOnly`,
+  `optionHomeHideShortVideos`, `optionHomeHideShortVideosMinutes`; default 2 minutes, range 1–10).
+  They apply only to the For You and Following feeds via `lib/home/home_feed_filter.dart`. `Video
+  only` keeps posts with a native `video` attachment; `Hide short videos` drops videos shorter than
+  the threshold and ignores GIFs (`animated_gif` is not a native video). The settings slider is a
+  custom `ListTile` because `pref` 3.x's raw `PrefSlider` crashes on an `int`-typed `trailing`
+  builder.
 - Account switching is a hard reset, never a refresh: `accountsRevision` (bumped only by a real
-  switch, `lib/client/accounts.dart`) makes both home feeds `TweetFeedController.reset()` — the
+  switch, `lib/client/client_account_active.dart`) makes both home feeds `TweetFeedController.reset()` — the
   chronological feed must not merge the new login's first page on top of the old one's posts — and
   a page still in flight is cancelled (`CursorPagingController.reset`), so two timelines can never
   mix. The in-memory `activeAccount` (id + handle) drives the app-bar avatar and the per-account
@@ -227,7 +253,8 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   through `PrefService.set()` they would notify `PrefService` (an `InheritedNotifier`) and rebuild
   every card on screen. Judge scroll smoothness on a profile/release build — debug is much slower.
 - Fetching: timeline/profile/search/follows pages are decoded and parsed on a worker isolate
-  (`parseChainsOnIsolate` / `parseOffThread` in `lib/client/client_parsing.dart`), which also loads
+  (`parseChainsOnIsolate` / `parseOffThread` in `lib/client/client_parsing_isolate.dart`, with
+  parsing shared out across `client_parsing_{core,profiles,timelines}.dart`), which also loads
   the English strings there because tombstones resolve a message while parsing; the app shares a single
   `http.Client` (`lib/client/http_client.dart`) so requests reuse the connection (the download
   worker keeps its own client so cancelling a transfer can close its socket); tweet lists paint a
@@ -272,24 +299,33 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   permission dialog.
 - The X client is read-only: every request is a timeline/profile read, likes are local, and no
   mutation (favorites, follows, tweets, bookmark changes) is ever sent.
-  `test/client/read_only_test.dart` guards the operation list. Endpoint ids, feature flags and
-  toggles mirror the live web client — the fixtures recorded 2026-10 in `test/fixtures/`
+  `test/client/read_only_test.dart` guards the operation list and the network-layer allowlist.
+  Operation contracts (`graphQlEndpoints` in `lib/constants.dart`) are refreshed from live
+  captures when X rotates query IDs or shapes; response fixtures in `test/fixtures/`
   (`Bookmarks`, `Followers`, `Following`, `HomeTimeline`, `Likes`, `SearchTimeline`,
   `TweetDetail`, `UserByScreenName`, `UserTweets`) pin the shapes the parsers must keep reading.
+  The Home parsers accept both the older direct `home.home_timeline_urt` layout and the newer
+  `home.home_latest_timeline.home_timeline_urt` layout.
 
-  That guard scans **all** of `lib/`, not three hand-listed files, and also asserts that HTTP is
-  only reached from the files that own the network layer (`client.dart`, `http_client.dart`,
-  `client_regular_account.dart`, `client_unauthenticated.dart`, `client_transaction.dart`,
-  `utils/downloads.dart`, and the unauthenticated t.co resolver in `utils/urls.dart`). A new call
-  site anywhere else bypasses the account selector, the rate-limit tracker and the read-only
-  guarantee at once, so it fails the test rather than shipping.
+  That guard scans **all** of `lib/`, not three hand-listed files, and also asserts that HTTP calls
+  and imports are only reached from the network-layer files allowlisted in
+  `test/client/read_only_test.dart` (the `client.dart` library and its `client_operations.dart` /
+  `client_transport.dart` / account parts, `http_client.dart`, `client_regular_account.dart`,
+  `client_unauthenticated.dart`, `x_client_transaction_id/client_transaction.dart`,
+  `utils/downloads.dart`, and the unauthenticated t.co resolver in `utils/urls.dart`; the test is
+  the canonical list). A new call site anywhere else bypasses the account selector, the rate-limit
+  tracker and the read-only guarantee at once, so it fails the test rather than shipping.
 - Offline mode: `TimelineCache` stores a thread body (bounded to 30 days / 200 entries) so an
   already-read thread opens from disk, `NetworkStatus` (DNS probe) retries when the connection
   returns, and downloaded clips play from disk. There is no cached first page for the feeds
   themselves — a cold start shows `TweetListSkeleton` — so do not promise an instant feed paint.
-- Settings is one page: General, Theme, Media, Tweets, Accessibility, Data, App info. Account
+- Settings is one page: General, Theme, Media, Tweets, Accessibility, Data, App info. The Tweets
+  section includes the Home filters (Video only, Hide short videos, threshold slider). Account
   management is reached from the account sheet, which pushes `SettingsAccountFragment`; it is not
-  a section of Settings.
+  a section of Settings. The Media section owns library storage/location, download Wi-Fi-only,
+  video/image quality, autoplay/loop/mute, prefetch, background playback and cache limits; Data
+  shows storage usage with a cache wipe that never touches library files; App info exposes the
+  version, crash log and endpoint check.
 - Responsiveness around the app: video pool + visibility-based playback, gallery search/sort/bulk
   actions, transfer badge, onboarding wizard gating first run.
 - On Windows, generate the adaptive icon assets without `generate_icons.py`:
@@ -298,4 +334,6 @@ fails. Look at existing tests to mimic the style (`flutter test` runs everything
   (foreground with alpha turned white) with PIL.
 - Local Android build quirks (this machine): `sdkmanager` must run with Android Studio's JDK
   (`JAVA_HOME=…\Android Studio\jbr`), and `android/app/build.gradle` pins
-  `ndkVersion = "30.0.16248370"`.
+  `ndkVersion = "30.0.16248370"`. The project currently uses AGP 9.3.1, Gradle 9.5.0, Kotlin
+  2.4.20, `compileSdk 37` and `targetSdk 36`; keep `android/settings.gradle` and
+  `android/gradle/wrapper/gradle-wrapper.properties` in sync when updating the toolchain.
