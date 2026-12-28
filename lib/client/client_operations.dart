@@ -68,38 +68,6 @@ class Twitter {
     "responsive_web_made_on_x_label_enabled": false,
   };
 
-  /// The Relay `providedVariables` the current HomeTimeline and
-  /// HomeLatestTimelineQuery persisted queries require in the request
-  /// `variables` object (captured from x.com 2026-12-23). Omitting any of them
-  /// makes X answer 422 GRAPHQL_VALIDATION_FAILED ("must be defined"). Values
-  /// mirror x.com's feature switches for a logged-in web session.
-  static const Map<String, bool> _homeProvidedVariables = {
-    '__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider':
-        true,
-    '__relay_internal__pv__xclientsfeaturestweetcomponentssupplementaryframeenabledrelayprovider':
-        true,
-    '__relay_internal__pv__replydownvoteenabledrelayprovider': false,
-    '__relay_internal__pv__xclientsfeaturestweetcomponentspostctapostctafetchenabledrelayprovider':
-        true,
-    '__relay_internal__pv__xclientsfeaturestweetcomponentsgrokanalyzepostrelayprovider':
-        true,
-    '__relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider':
-        true,
-    '__relay_internal__pv__xclientsfeaturestranslationnoteautotranslationenabledrelayprovider':
-        true,
-    '__relay_internal__pv__brandpartnerlabelenabledrelayprovider': false,
-    '__relay_internal__pv__brandpartnerreviewenabledrelayprovider': false,
-    '__relay_internal__pv__xclientsfeaturestweetcomponentsmediavideochaptersfetchenabledrelayprovider':
-        false,
-    '__relay_internal__pv__brandpartnertaggingenabledrelayprovider': false,
-    '__relay_internal__pv__composerv2enabledrelayprovider': false,
-    '__relay_internal__pv__xclientsfeaturestweetliveeventpostcontextliveeventpostcontextenabledrelayprovider':
-        true,
-    '__relay_internal__pv__xclientsfeaturestweetsportspostcontextenabledrelayprovider':
-        true,
-    '__relay_internal__pv__timelineuserbioautotranslationrelayprovider': false,
-  };
-
   /// Sent alongside the timeline features, exactly as the web client does.
   static const Map<String, Object> _timelineFieldToggles = {
     "withPayments": false,
@@ -114,6 +82,45 @@ class Twitter {
   };
 
   static Future<http.Response> _requestGraphql(
+    String operation, {
+    required Map<String, dynamic> variables,
+    Map<String, dynamic>? features,
+    Map<String, dynamic>? fieldToggles,
+    bool accountScoped = false,
+    bool forcePost = false,
+    bool retriedEndpoint = false,
+  }) async {
+    try {
+      return await _requestGraphqlOnce(
+        operation,
+        variables: variables,
+        features: features,
+        fieldToggles: fieldToggles,
+        accountScoped: accountScoped,
+        forcePost: forcePost,
+      );
+    } on NoWorkingAccountException {
+      final endpoint = graphQlEndpoints[operation];
+      if (retriedEndpoint ||
+          endpoint == null ||
+          !XWebController.instance.supportsOperation(endpoint.operation)) {
+        rethrow;
+      }
+      final changed = await XWebController.instance.refreshNow(force: true);
+      if (!changed) rethrow;
+      return _requestGraphql(
+        operation,
+        variables: variables,
+        features: features,
+        fieldToggles: fieldToggles,
+        accountScoped: accountScoped,
+        forcePost: forcePost,
+        retriedEndpoint: true,
+      );
+    }
+  }
+
+  static Future<http.Response> _requestGraphqlOnce(
     String operation, {
     required Map<String, dynamic> variables,
     Map<String, dynamic>? features,
@@ -467,7 +474,7 @@ class Twitter {
         ? seenTweetIds
         : null;
     final variables = <String, dynamic>{
-      ..._homeProvidedVariables,
+      ...XWebController.instance.homeProvidedVariables(),
       "count": count,
       if (cursor == null) "requestContext": "launch" else "cursor": cursor,
       "seenTweetIds": ?seen,
@@ -516,7 +523,7 @@ class Twitter {
         ? seenTweetIds
         : null;
     final variables = <String, dynamic>{
-      ..._homeProvidedVariables,
+      ...XWebController.instance.homeProvidedVariables(),
       "count": count,
       "enableRanking": false,
       if (cursor == null) "requestContext": "launch" else "cursor": cursor,

@@ -92,6 +92,7 @@ void main() {
       'lib/client/client_unauthenticated.dart',
       'lib/client/http_client.dart',
       'lib/client/x_client_transaction_id/client_transaction.dart',
+      'lib/client/x_web_controller.dart',
       'lib/utils/downloads.dart',
       // The t.co resolver: a plain GET with no auth headers, following no
       // redirects. It cannot mutate anything and carries no session.

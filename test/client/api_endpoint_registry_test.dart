@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quax/constants.dart';
 
 void main() {
-  test('Should pin every GraphQL operation to the 2026-12-23 x-web contract', () {
+  test('Should pin every GraphQL operation to the 2026-12-27 x-web contract', () {
     const expected = <String, (String, String)>{
-      'HomeTimeline': ('GET', 'FkuL11P0UCpzWfHneOc9cw'),
-      'HomeLatestTimeline': ('GET', 'R18v7AnGDBqeNiOnHove3Q'),
+      'HomeTimeline': ('GET', '2c6tmlXp4P7qsDigv9x-cQ'),
+      'HomeLatestTimeline': ('GET', 'npRVtzkWXZcJd8ynGJ61-A'),
       'UserByRestId': ('GET', 'mxaYWwt52eAb6OAzYHMVzg'),
       'UserByScreenName': ('GET', 'AMIBMjtxEEATh4z8V9GtRg'),
       'Following': ('GET', 'eDqlbOS46zda8jDT8dEQ_Q'),
@@ -55,7 +55,7 @@ void main() {
 
     expect(
       uri.toString(),
-      'https://x.com/i/api/graphql/R18v7AnGDBqeNiOnHove3Q/HomeLatestTimelineQuery?variables=%7B%22count%22%3A20%7D',
+      'https://x.com/i/api/graphql/npRVtzkWXZcJd8ynGJ61-A/HomeLatestTimelineQuery?variables=%7B%22count%22%3A20%7D',
       reason: 'Client and probe must issue the same host, query id, operation and encoding',
     );
   });

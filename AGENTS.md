@@ -105,14 +105,32 @@ at once. Run `dart run tool/check_indices.dart`: it walks the live page, follows
 imports, and recognizes hashed signing modules loaded through `import(path).then(m => m.default())`
 by their indices content. It needs the network and is not part of `flutter test`.
 
-GraphQL operation names, methods, query IDs and expected response roots live in `graphQlEndpoints`
-(`lib/constants.dart`). The client and `test/tool/endpoint_probe_test.dart` share that registry, and
-a parity test fails when an operation is missing from the probe. Update IDs, HTTP method, variables,
-Relay provider variables and feature flags together from a fresh capture; changing only the query ID
-is not enough. Both Home timelines send the Relay provider variables (`_homeProvidedVariables` in
-`client_operations.dart`) and switch to POST with `seenTweetIds` on refresh; `HomeLatestTimeline`
-uses operation `HomeLatestTimelineQuery`, and the parser accepts both the legacy
-`data.home.home_timeline_urt` and newer `data.home.home_latest_timeline.home_timeline_urt` layouts.
+GraphQL operation names, methods, query IDs and expected response roots are owned by
+`lib/client/x_web_controller.dart` (re-exported by `lib/constants.dart` as `graphQlEndpoints`). The
+client and `test/tool/endpoint_probe_test.dart` share that registry, and a parity test fails when an
+operation is missing from the probe. Update IDs, HTTP method, variables, Relay provider variables and
+feature flags together from a fresh capture; changing only the query ID is not enough.
+
+**Endpoint freshness checker:** `XWebController` is the single place that changes when X ships a new
+web bundle. On every app launch `main.dart` calls `restore()` (loads persisted overrides before the
+first feed mounts) and then `refreshIfDue()` in the background: at most once every 12 hours it walks
+`https://x.com/home` → the `entry-client` bundle → `startup-dynamic` → the `/home` route chunk,
+extracts the persisted GraphQL `params` (`queryId` + Relay `providedVariables` keys), and updates the
+managed For You / Following operations (`HomeTimeline`, `HomeLatestTimelineQuery`). Results are saved
+under the `xweb.controller.v1` SharedPreferences key; a failed walk keeps the last known-good IDs. A
+`NoWorkingAccountException` (including an all-account 404) in `_requestGraphql` forces one immediate
+background refresh and retries the request once when a managed endpoint changed, so a rotated ID
+self-heals without an app update. The parser accepts both the legacy `data.home.home_timeline_urt`
+and newer `data.home.home_latest_timeline.home_timeline_urt` layouts.
+
+Both Home timelines send the Relay provider variables from `XWebController.homeProvidedVariables()`
+and switch to POST with `seenTweetIds` on refresh. `HomeLatestTimeline` uses operation
+`HomeLatestTimelineQuery`; provider-variable keys newly discovered in a bundle default to `true` (the
+curated defaults in the controller keep known flags off/on as captured). When adding another
+operation to the checker, also update its variable contract in `client_operations.dart`,
+`api_endpoint_registry_test.dart`, `request_policy_test.dart`, the probe cases and the fixture
+contracts together. `test/client/x_web_controller_test.dart` covers the pure bundle parsers,
+refresh/restore persistence and failed-refresh fallback.
 
 Two things that check cannot tell you:
 

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/client/accounts.dart';
 import 'package:quax/client/likes_vault.dart';
+import 'package:quax/client/x_web_controller.dart';
 import 'package:quax/database/repository.dart';
 import 'package:quax/downloads/connectivity_watcher.dart';
 import 'package:quax/downloads/download_notifications.dart';
@@ -163,6 +164,11 @@ Future<void> _loadModels(BasePrefService prefService) async {
   } catch (_) {
     // Ignore, as we'll catch it later instead
   }
+
+  // Restore the last x-web query ids before any feed mounts; the network
+  // check then refreshes them in the background when they are due.
+  await XWebController.instance.restore();
+  unawaited(XWebController.instance.refreshIfDue());
 
   // Foreground-service notifications wired up for the download queue, the
   // persisted queue/history loaded, and the connectivity watcher primed so a

@@ -14,6 +14,7 @@ import 'package:quax/client/client_unauthenticated.dart';
 import 'package:quax/client/headers.dart';
 import 'package:quax/client/rate_limit_tracker.dart';
 import 'package:quax/client/session_crypto.dart';
+import 'package:quax/client/x_web_controller.dart';
 import 'package:quax/constants.dart';
 import 'package:quax/database/entities.dart';
 import 'package:quax/generated/l10n.dart';

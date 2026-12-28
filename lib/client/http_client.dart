@@ -68,13 +68,29 @@ class TimeoutHttpClient extends http.BaseClient {
     Map<String, String>? headers,
     Future<void>? abortTrigger,
   }) async {
+    final response = await readWithStatus(
+      uri,
+      headers: headers,
+      abortTrigger: abortTrigger,
+    );
+    return response.body;
+  }
+
+  Future<({int statusCode, String body})> readWithStatus(
+    Uri uri, {
+    Map<String, String>? headers,
+    Future<void>? abortTrigger,
+  }) async {
     final request = http.AbortableRequest(
       'GET',
       uri,
       abortTrigger: abortTrigger,
     )..headers.addAll(headers ?? const {});
     final response = await send(request);
-    return response.stream.bytesToString();
+    return (
+      statusCode: response.statusCode,
+      body: await response.stream.bytesToString(),
+    );
   }
 
   Stream<List<int>> _abortableBody(Stream<List<int>> source, Timer timer) {
